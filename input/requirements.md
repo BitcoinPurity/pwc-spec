@@ -278,12 +278,13 @@ MOBILE v0.1.0 carries every message over REMOTE, that is over Nostr relays. This
 | Message format on local channels | The REMOTE event unchanged: kind `27180`, signed by the transport key, NIP-44 encrypted, with REMOTE's authentication and replay rules. A local channel replaces only the carrier |
 | Link channel | The Client opens the wallet's `wake_url`, and the Provider opens the Client's `return` URL, each with one encrypted event in the fragment parameter `pwc_event`. Works for Android applications, iOS applications and web pages |
 | Size limit of the link channel | A message of at most 8,192 bytes, the size REMOTE sends unsplit. Larger messages need another channel |
+| Batches on the link channel | One link may carry 2 to 16 requests, of which at most one returns an Operation; the Provider answers them in one return link. Elsewhere batches stay forbidden, as in LOCAL §4.2 |
 | Android service channel | A bound service of the wallet with a normative AIDL interface that passes events both ways. It carries large messages and `pwc.event` notifications and needs no application switch for requests that need no approval |
 | Local pairing | A new pairing URI `pwc-mobile:` with a required `return` and optional relays, answered by a `mobile.paired` notification through the return link. SAS confirmation as in REMOTE stays mandatory |
 | Plain data in links | Still forbidden. A link carries only `pwc_session` and an encrypted event |
 | Approval prompts | Still shown only while the wallet is in the foreground |
 | iOS | Link channel and relay channel only: iOS offers no channel between applications of different developers that works in the background |
-| Test kit | New tests M-11 to M-24, run by hand like the other MOBILE tests |
+| Test kit | New tests M-11 to M-28, run by hand like the other MOBILE tests |
 
 ## 3. Out of scope
 

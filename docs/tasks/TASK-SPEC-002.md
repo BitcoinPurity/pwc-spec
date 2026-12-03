@@ -9,7 +9,7 @@ Every document that describes or cites MOBILE agrees with v0.2.0.
 ## Work
 
 - Registry (`pwc-schema/gen_registry.py`, then the generated `specs/PWC-Registry` and `pwc-schema/pwc-registry` files): the URI scheme `pwc-mobile`, the protocol identifier `pwc-mobile/1`, the link parameter `pwc_event`, the notifications `mobile.paired` and `mobile.pairingRejected`, the Android intent action and AIDL interface names.
-- Conformance: tests M-11 to M-24 in the classes P-MOBILE and C-MOBILE, or in new classes for the local channels.
+- Conformance: tests M-11 to M-28 in the classes P-MOBILE and C-MOBILE, or in new classes for the local channels.
 - Security: threat T-18, the MOBILE column of the properties table, item 9 of the audit checklist.
 - Overview, Client Guide, UX Guidelines: the description of MOBILE and the version they cite.
 - Core §15: the description of MOBILE.

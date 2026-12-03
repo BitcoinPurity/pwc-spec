@@ -202,12 +202,13 @@ Requirements: `input/requirements.md`, "PWC MOBILE transport v0.2.0". The delive
 - Channels: a pairing uses the relay channel of v0.1.0, the link channel, the Android service channel, or several of them. The two local channels need no relay and no Internet access.
 - Local channels carry REMOTE's signed and encrypted events unchanged.
 - Link channel: one event of at most 8,192 bytes in the fragment parameter `pwc_event` of the wake link and of the return link. It works for Android applications, iOS applications and web pages, and delivers no `pwc.event` notifications.
+- Batches: on the link channel one link may carry 2 to 16 requests, answered together, so that several reads cost one switch to the wallet and back.
 - Android service channel: a bound service with a normative AIDL interface; it carries large messages and `pwc.event` notifications.
 - Local pairing: the URI `pwc-mobile:` with a required `return` and optional relays, answered by `mobile.paired` through the return link, with mandatory SAS confirmation.
-- Conformance tests M-11 to M-24.
+- Conformance tests M-11 to M-28.
 
 ## 3. Known limitations
 
-- iOS has the link channel and the relay channel only. Every request on the link channel switches to the wallet and back.
+- iOS has the link channel and the relay channel only. Every link, with one request or a batch, switches to the wallet and back.
 - A message above 8,192 bytes, such as a large PSBT, needs the Android service channel or the relay channel.
 - The other documents of the family, the registry and the conformance classes still describe MOBILE v0.1.0 (TASK-SPEC-002).

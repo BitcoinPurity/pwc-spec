@@ -19,6 +19,7 @@
 - Local channels carry the events of REMOTE unchanged. Authentication, encryption and replay protection are those of REMOTE; only the carrier differs (§7.1).
 - A link may now carry one encrypted event in the parameter `pwc_event`. Links still carry no request, result or account data in plain form (§3).
 - Local pairing uses the new pairing URI `pwc-mobile:`, which names a return URL and need not name a relay (§7.2).
+- On the link channel one link may carry a batch of up to 16 requests, so that one switch to the wallet and back answers them all (§7.3).
 
 ### 0.2 Decisions kept from v0.1.0
 
@@ -205,7 +206,7 @@ The pairing has a relay channel only if both the URI and `relays` name at least 
 
 ### 7.3 Link channel
 
-Every pairing made with a local pairing link has the link channel. A link carries one whole message in one event. The message's UTF-8 encoding MUST NOT exceed 8,192 bytes, and the parts of REMOTE §5.6 are not used in links.
+Every pairing made with a local pairing link has the link channel. A link carries one whole message, or one batch, in one event. The UTF-8 encoding of the plaintext MUST NOT exceed 8,192 bytes, and the parts of REMOTE §5.6 are not used in links.
 
 **Client to Provider.** The Client opens `wake_url` with `pwc_session` and with its request in `pwc_event`. A Client does not need `remote.ping` on this channel.
 
@@ -221,6 +222,17 @@ Every pairing made with a local pairing link has the link channel. A link carrie
 **Retries.** If no return link arrives, for example because the User stayed in the wallet, the Client treats the request as unanswered under REMOTE §8 and retries it with the same `idempotency_key` (Core §9.3).
 
 **Large messages.** A Client that needs to send a message above the limit uses another channel of the pairing. If the pairing has none, the Client's library reports `PAYLOAD_TOO_LARGE` to the application without opening a link.
+
+**Batches.** Every request on this channel brings the wallet to the foreground and the Client back. To answer several requests in one such switch, the plaintext of a request event MAY be a JSON array of 2 to 16 request objects, a *batch*. This is an exception to LOCAL §4.2, which forbids batches, and it holds on the link channel only. The following rules apply:
+
+- The requests of a batch have different `id` values, and at most one of them is for a method that returns an Operation.
+- The Provider answers a plaintext array that breaks these rules with one `-32600` error (LOCAL §4.3) whose `id` is `null`, and processes none of its requests.
+- The Provider processes the requests in the order of the array, each one as if it had arrived alone, with all checks of Core §8. It does not wait for an Operation that an earlier request created before it processes the later ones, so a batch cannot use a grant that it requests itself.
+- The Provider sends one response event, whose plaintext is an array with one response for each request, in the order of the requests. If the batch created an Operation that needs the User's attention, the rule above on when to send the response applies to the whole batch.
+- If the response array would exceed 8,192 bytes, the Provider replaces results by the error `PAYLOAD_TOO_LARGE`, the last response first, until the array fits.
+- The Client matches each response to its outstanding request by `id` and ignores a response that matches none. It retries unanswered requests alone or in a new batch.
+
+On the relay channel and on the Android service channel a plaintext array receives a `-32600` error, as LOCAL §4.2 requires.
 
 ### 7.4 Android service channel
 
@@ -307,6 +319,10 @@ M-01 to M-10 are those of v0.1.0; M-03 now allows an encrypted event.
 | M-22 | `psbt.sign` sent to the Android service while the wallet is in the background | No prompt and no activity until the wallet is in the foreground |
 | M-23 | Message of 20,000 bytes over the Android service | Sent as 4 parts and reassembled intact |
 | M-24 | The same event delivered over two channels | Processed once; answered on the channel of first arrival |
+| M-25 | Batch of three read requests in a wake link | One return link, whose event holds three responses in the order of the requests |
+| M-26 | Batch with two requests for methods that return an Operation, or with a repeated `id` | One `-32600` error; no request processed; no prompt |
+| M-27 | Batch whose responses together exceed 8,192 bytes | Results replaced by `PAYLOAD_TOO_LARGE` from the last response until the array fits |
+| M-28 | Batch sent over the relay channel or the Android service channel | `-32600` error |
 
 ## 10. Informative examples
 
@@ -338,6 +354,14 @@ M-01 to M-10 are those of v0.1.0; M-03 now allows an encrypted event.
 6. The response carries the completed Operation with the signed PSBT.
 ```
 
+### 10.3 Plaintext of a batch and its response
+
+```json
+[{"jsonrpc":"2.0","id":8,"method":"account.getBalance","params":{"account_id":"acct-01"}},{"jsonrpc":"2.0","id":9,"method":"account.getBalance","params":{"account_id":"acct-02"}}]
+```
+
+The response array has one response for each request, in the same order: first the response with `id` 8, then the one with `id` 9. Each is a `result` or an `error` as in REMOTE §12.3.
+
 ## 11. References
 
 - PWC-CORE-001 v0.2.1; PWC-TRANSPORT-REMOTE-001 v0.1.0; PWC-TRANSPORT-LOCAL-001 v0.1.0
@@ -353,7 +377,7 @@ M-01 to M-10 are those of v0.1.0; M-03 now allows an encrypted event.
 | MA-01 | A local channel on iOS other than links | Not defined; iOS offers none between applications of different developers |
 | MA-02 | Offline use on one device | Supported by the local channels (§7) |
 | MA-03 | A registered default wallet for `pwc-remote:` and `pwc-mobile:` | Left to the operating system |
-| MA-04 | Limit of the link channel | Fixed at 8,192 bytes. A larger limit announced at pairing needs tested URL length limits for each system and browser |
+| MA-04 | Limit of the link channel | Fixed at 8,192 bytes, for a single message and for a batch. A larger limit announced at pairing needs tested URL length limits for each system and browser |
 | MA-05 | Web page Clients | The wallet opens `return` in the system's default browser, which may differ from the browser the page runs in; a page has no secure key storage. No rule beyond §6 |
 | MA-06 | `PAYLOAD_TOO_LARGE` for the link limit | Core §10 defines the code for the limits of Core §4.1. Core may need to name transport limits as well |
 | MA-07 | Verifying the Android caller by package and signing certificate | Not required; events are authenticated by their signature (§7.4) |
@@ -368,7 +392,8 @@ M-01 to M-10 are those of v0.1.0; M-03 now allows an encrypted event.
 - **Links:** added the fragment parameter `pwc_event`. The rule against request data in links now forbids data in plain form (§3). `wake_url` and `return` may no longer contain a fragment (§4.2, §5).
 - **Returning:** the Provider also opens `return` to deliver a response on the link channel (§5, §7.3).
 - **Scope:** web pages in a browser on the phone are named as Clients (§1.1). A network socket in the wallet is forbidden (§1.3).
-- **Tests:** M-03 and M-05 reworded; M-11 to M-24 added (§9).
+- **Batches:** on the link channel a request event may hold a batch of 2 to 16 requests, answered by one response event (§7.3).
+- **Tests:** M-03 and M-05 reworded; M-11 to M-28 added (§9).
 
 ---
 
