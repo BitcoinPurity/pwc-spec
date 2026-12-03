@@ -28,6 +28,10 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 /// How long a connection that is no longer used waits for the relay's answers to what it sent.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// An event the relay refuses as rate-limited is sent again after this long, then after twice as long each
+/// time, `RESENDS` times at most.
+const FIRST_RESEND: Duration = Duration::from_secs(1);
+const RESENDS: u32 = 5;
 /// Larger than any event of this profile: NIP-44 carries at most 65,535 bytes of plaintext.
 const MAX_RELAY_MESSAGE_BYTES: usize = 262_144;
 /// The last events sent, kept until the relay answers them and to send again when it asks for authentication
@@ -52,6 +56,9 @@ struct Sent {
     accepted: Option<Arc<Notify>>,
     /// Whether the relay accepted or refused it; a request to authenticate first is not an answer.
     answered: bool,
+    /// How often it was sent again after the relay refused it as rate-limited, and when it is sent next.
+    resent: u32,
+    resend_at: Option<Instant>,
 }
 
 fn tls() -> Arc<rustls::ClientConfig> {
@@ -150,6 +157,7 @@ async fn session(
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, async { while stream.next().await.is_some() {} }).await;
             return End::Released;
         }
+        let resend = kept.iter().filter_map(|s| s.resend_at).min();
         let again: Vec<String> = tokio::select! {
             p = publish.recv(), if released.is_none() => {
                 let Some(p) = p else {
@@ -161,9 +169,26 @@ async fn session(
                     return End::Lost;
                 }
                 if kept.len() == KEPT_EVENTS {
-                    kept.pop_front();
+                    kept.remove(kept.iter().position(|s| s.answered).unwrap_or(0));
                 }
-                kept.push_back(Sent { id: p.id, text: p.text, accepted: p.accepted, answered: false });
+                kept.push_back(Sent {
+                    id: p.id,
+                    text: p.text,
+                    accepted: p.accepted,
+                    answered: false,
+                    resent: 0,
+                    resend_at: None,
+                });
+                continue;
+            }
+            _ = tokio::time::sleep_until(resend.unwrap_or_else(Instant::now)), if resend.is_some() => {
+                let now = Instant::now();
+                for sent in kept.iter_mut().filter(|s| s.resend_at.is_some_and(|at| at <= now)) {
+                    sent.resend_at = None;
+                    if sink.send(Message::Text(sent.text.clone().into())).await.is_err() {
+                        return End::Lost;
+                    }
+                }
                 continue;
             }
             _ = tokio::time::sleep_until(released.unwrap_or_else(Instant::now)), if released.is_some() => continue,
@@ -205,6 +230,16 @@ async fn session(
                             refused.push(id.clone());
                             continue;
                         }
+                    }
+                    (Some("OK"), [_, Value::String(id), Value::Bool(false), Value::String(reason)])
+                        if reason.starts_with("rate-limited")
+                            && kept.iter().any(|s| s.id == *id && s.resent < RESENDS) =>
+                    {
+                        for sent in kept.iter_mut().filter(|s| s.id == *id) {
+                            sent.resend_at = Some(Instant::now() + FIRST_RESEND * 2u32.pow(sent.resent));
+                            sent.resent += 1;
+                        }
+                        continue;
                     }
                     (Some("OK"), [_, Value::String(id), Value::Bool(accepted), ..]) => {
                         if let Some(sent) = kept.iter_mut().find(|s| s.id == *id) {

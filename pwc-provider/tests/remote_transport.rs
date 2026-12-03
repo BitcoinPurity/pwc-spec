@@ -315,6 +315,22 @@ async fn the_provider_listens_on_its_relays_before_it_announces_them() {
     assert_eq!(c.ok("remote.ping", json!({})).await, json!({}));
 }
 
+/// An event that a relay refuses as rate-limited is sent again, after 1 second and then after 2.
+#[tokio::test]
+async fn an_event_refused_as_rate_limited_is_sent_again() {
+    let mut h = Harness::start(Config::default()).await;
+    let (own, of_client) = (Relay::start().await, Relay::rate_limiting().await);
+    let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&own.url)).unwrap();
+    let mut c = RemoteClient::new(&[&of_client]).await;
+    pair(&mut h, &remote, &mut c).await;
+    assert_eq!(of_client.events().len(), 1, "remote.paired, accepted once");
+
+    let sent = tokio::time::Instant::now();
+    assert_eq!(c.ok("remote.ping", json!({})).await, json!({}));
+    assert!(sent.elapsed() >= Duration::from_secs(3), "{:?}", sent.elapsed());
+    assert_eq!(of_client.events().len(), 2);
+}
+
 /// The pairing exists once a relay of the Client accepted `remote.paired`, not once it was sent.
 #[tokio::test]
 async fn pairing_fails_when_the_relay_of_the_client_refuses_the_message() {
