@@ -260,3 +260,42 @@ Let Python applications import the Client. The binding is generated from `pwc-cl
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass in `pwc-client-ffi/`, and `pwc-client` passes the same with and without the feature `uniffi`.
 - `cargo test` in `pwc-client-ffi/` generates the Python module and runs a Python program against the Rust Provider of `pwc-provider/`: pair with a credential store written in Python, reconnect, obtain a grant, read the account, create, sign, finalize and broadcast a transaction, receive an event, and handle errors by their code.
 - GitHub Actions runs these checks.
+
+# PWC MOBILE transport v0.2.0: local channels (specification change)
+
+## 1. Goal
+
+A Client on a phone (an Android or iOS application, or a web application in the phone's browser) uses the wallet application on the same phone through PWC without depending on a relay or on Internet access.
+
+MOBILE v0.1.0 carries every message over REMOTE, that is over Nostr relays. This change revises `specs/PWC-Transport-Mobile` to v0.2.0 and adds local channels beside the relay channel. It is a specification change; no code is implemented here.
+
+## 2. Decisions
+
+| Item | Decision |
+|---|---|
+| Form | A compatible revision of PWC-TRANSPORT-MOBILE-001, v0.1.0 to v0.2.0. Core, LOCAL, BROWSER and REMOTE are not changed |
+| Channels of a pairing | Relay channel (REMOTE, as in v0.1.0), link channel (new), Android service channel (new, optional). A pairing has one or more |
+| Message format on local channels | The REMOTE event unchanged: kind `27180`, signed by the transport key, NIP-44 encrypted, with REMOTE's authentication and replay rules. A local channel replaces only the carrier |
+| Link channel | The Client opens the wallet's `wake_url`, and the Provider opens the Client's `return` URL, each with one encrypted event in the fragment parameter `pwc_event`. Works for Android applications, iOS applications and web pages |
+| Size limit of the link channel | A message of at most 8,192 bytes, the size REMOTE sends unsplit. Larger messages need another channel |
+| Android service channel | A bound service of the wallet with a normative AIDL interface that passes events both ways. It carries large messages and `pwc.event` notifications and needs no application switch for requests that need no approval |
+| Local pairing | A new pairing URI `pwc-mobile:` with a required `return` and optional relays, answered by a `mobile.paired` notification through the return link. SAS confirmation as in REMOTE stays mandatory |
+| Plain data in links | Still forbidden. A link carries only `pwc_session` and an encrypted event |
+| Approval prompts | Still shown only while the wallet is in the foreground |
+| iOS | Link channel and relay channel only: iOS offers no channel between applications of different developers that works in the background |
+| Test kit | New tests M-11 to M-24, run by hand like the other MOBILE tests |
+
+## 3. Out of scope
+
+- Implementing REMOTE or MOBILE in `pwc-provider/`, `pwc-client/` or the SDKs.
+- A loopback TCP or WebSocket endpoint in the wallet: every application on the phone could reach it.
+- iOS-only mechanisms such as app groups, which work only between applications of one developer.
+- Messages larger than 8,192 bytes over the link channel.
+- Bringing the other documents of the family in line with MOBILE v0.2.0 (Registry, Conformance, Security, Overview, Client Guide, UX Guidelines, and the description of MOBILE in Core §15). This follows after the draft is approved (TASK-SPEC-002).
+
+## 4. Acceptance
+
+- `specs/PWC-Transport-Mobile-v0.2.0-EN.md` replaces the v0.1.0 file. Sections 3, 4, 4.1, 4.2, 4.3 and 5 keep their numbers, so that references from the other documents stay valid.
+- `pwc-testkit/check_family.py specs` reports a consistent family.
+- `README.md` links the new file.
+- The Specification Owner has reviewed the decisions of section 2 and the open questions of the draft's Appendix A.

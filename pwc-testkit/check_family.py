@@ -17,7 +17,7 @@ ALIAS = {
     "LOCAL": "PWC-Transport-Local-v0.1.0-EN.md", "PWC-TRANSPORT-LOCAL-001": "PWC-Transport-Local-v0.1.0-EN.md",
     "BROWSER": "PWC-Transport-Browser-v0.1.0-EN.md", "PWC-TRANSPORT-BROWSER-001": "PWC-Transport-Browser-v0.1.0-EN.md",
     "REMOTE": "PWC-Transport-Remote-v0.1.0-EN.md", "PWC-TRANSPORT-REMOTE-001": "PWC-Transport-Remote-v0.1.0-EN.md",
-    "MOBILE": "PWC-Transport-Mobile-v0.1.0-EN.md", "PWC-TRANSPORT-MOBILE-001": "PWC-Transport-Mobile-v0.1.0-EN.md",
+    "MOBILE": "PWC-Transport-Mobile-v0.2.0-EN.md", "PWC-TRANSPORT-MOBILE-001": "PWC-Transport-Mobile-v0.2.0-EN.md",
     "PWC-CONFORMANCE-001": "PWC-Conformance-v0.1.0-EN.md", "PWC-REGISTRY-001": "PWC-Registry-v0.1.0-EN.md",
     "PWC-GOVERNANCE-001": "PWC-Governance-v0.1.0-EN.md", "PWC-SECURITY-001": "PWC-Security-v0.1.0-EN.md",
     "PWC-UX-001": "PWC-UX-Guidelines-v0.1.0-EN.md", "PWC-CLIENT-GUIDE-001": "PWC-Client-Guide-v0.1.0-EN.md",

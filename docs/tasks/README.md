@@ -74,3 +74,12 @@ Test files are in `pwc-client/tests/`. Client tasks are numbered `TASK-CLIENT-0x
 | [TASK-FFI-002](TASK-FFI-002.md) | pwc-client-ffi, the Python module and its test | Done |
 
 The Python test is `pwc-client-ffi/tests/test_bindings.py`, run by `pwc-client-ffi/tests/python.rs`.
+
+# PWC MOBILE transport v0.2.0 (specification)
+
+Requirements: `input/requirements.md`, "PWC MOBILE transport v0.2.0".
+
+| Task | Title | Status |
+|---|---|---|
+| [TASK-SPEC-001](TASK-SPEC-001.md) | Draft of MOBILE v0.2.0 with local channels | In review |
+| [TASK-SPEC-002](TASK-SPEC-002.md) | Bring the document family in line with MOBILE v0.2.0 | Not started; waits for TASK-SPEC-001 |

@@ -26,7 +26,7 @@ Start with the [Overview](specs/PWC-Overview-v0.1.0-EN.md), which explains how t
 | [PWC-TRANSPORT-LOCAL-001](specs/PWC-Transport-Local-v0.1.0-EN.md) | 0.1.0 | Native applications on the same computer |
 | [PWC-TRANSPORT-BROWSER-001](specs/PWC-Transport-Browser-v0.1.0-EN.md) | 0.1.0 | Web pages through a browser extension |
 | [PWC-TRANSPORT-REMOTE-001](specs/PWC-Transport-Remote-v0.1.0-EN.md) | 0.1.0 | Different devices over Nostr relays |
-| [PWC-TRANSPORT-MOBILE-001](specs/PWC-Transport-Mobile-v0.1.0-EN.md) | 0.1.0 | Applications on the same phone |
+| [PWC-TRANSPORT-MOBILE-001](specs/PWC-Transport-Mobile-v0.2.0-EN.md) | 0.2.0 | Applications on the same phone: relays, links or an Android service |
 | [PWC-CONFORMANCE-001](specs/PWC-Conformance-v0.1.0-EN.md) | 0.1.0 | Conformance classes, test kit and report format |
 | [PWC-REGISTRY-001](specs/PWC-Registry-v0.1.0-EN.md) | 0.1.0 | Every name and identifier the family defines |
 | [PWC-GOVERNANCE-001](specs/PWC-Governance-v0.1.0-EN.md) | 0.1.0 | License, roles, change process, security reports |
