@@ -1,6 +1,6 @@
 # API contract: pwc-provider
 
-This document states the interface of this implementation and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.1.0-EN.md` and `pwc-schema/`, and are not repeated here.
+This document states the interface of this implementation and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.1.0-EN.md`, `specs/PWC-Transport-Remote-v0.1.0-EN.md` and `pwc-schema/`, and are not repeated here.
 
 ## 1. Transport
 
@@ -35,6 +35,50 @@ Other rules:
   - pairing prompts per peer process: at most 10 per 60 seconds;
   - failed authentications per peer process: at most 10 per 60 seconds;
   - over the limit: `RATE_LIMITED`; for authentication the connection is also closed.
+
+### 1.2 REMOTE
+
+| Item | Value |
+|---|---|
+| Transport | REMOTE v0.1.0, pairing URI version 1, the Provider side |
+| `provider_id` | The id passed to `remote::start`, reported in `remote.paired` |
+| Relays | `wss:` URLs; `ws:` only to `localhost` or a loopback address. 1 to 8 in a list, after duplicates are removed. `remote.paired` announces the relays given to `remote::start` |
+| Event | Kind 27180, tags exactly `[["p", <recipient>]]`, `created_at` the current time, content NIP-44 version 2 |
+| `max_message_bytes` | 1048576 |
+| Splitting | A message above 8192 bytes goes out in parts of at most 6000 bytes |
+| JSON-RPC errors | As for LOCAL in section 1 |
+
+Pairing, `Remote::pair(uri)`:
+
+| Outcome | Result | Sent to the Client |
+|---|---|---|
+| The URI is malformed, of another version, or its relay list is not accepted | `RemoteError::InvalidUri`, no prompt | Nothing |
+| The User refuses | `RemoteError::Refused` | `remote.pairingRejected`, once, without waiting for a relay |
+| No answer within `pairing_timeout` (300 seconds) | `RemoteError::Expired` | Nothing |
+| The User approves, and a relay of the Client takes the event within 10 seconds | The `PairedClient` | `remote.paired` |
+| The User approves, and no relay takes it | `RemoteError::RelayUnavailable`; no pairing is kept | Nothing arrives |
+
+The `return` parameter of the URI and unknown parameters are ignored.
+
+Events that are dropped without an answer: another kind; a `pubkey` that is not the paired Client's; tags other than the one `p` tag with the pairing's key; `created_at` more than 300 seconds from the Provider's clock; an invalid id or signature; an id seen in the last 600 seconds; content that does not decrypt.
+
+Parts: a part is dropped when it is malformed, when its `count` differs from the first part's, or when its `index` was already received. A message is forgotten when it is not complete 120 seconds after its first part, or when one more part would bring the parts held for the pairing above `max_message_bytes`.
+
+| Method | Notes |
+|---|---|
+| `remote.ping` | Answers `{}` |
+| `remote.updateRelays` | Replaces the Client's relays for this pairing and answers `{}` on the new relays. A list that is not accepted: `INVALID_ARGUMENT`, and the relays stay |
+| `remote.unpair` | Deletes the pairing and revokes the Client's grants, answers `{"unpaired": true}`, then stops listening |
+| Core methods | As in section 3, in the pairing's session |
+| `local.*` and unknown `remote.*` methods | `UNSUPPORTED_METHOD` |
+
+Other rules:
+
+- A request while 16 requests of the pairing are unanswered: `RATE_LIMITED`. A request with the id of an unanswered request: `-32600`.
+- A plaintext that is not JSON: `-32700` with `id` `null`. A batch or a message that is not a request: `-32600`. A notification from the Client is ignored.
+- `pwc.event` is sent to a Client holding `events:read`. When the pairing's output buffer (`event_buffer`) is full, the event is dropped.
+- Relay connections: one per pairing and relay. Reconnection after 1 second, doubling to at most 60. A ping every 30 seconds; a connection silent for 90 seconds is replaced, and so is one on which a relay message above 262144 bytes arrives.
+- NIP-42: an `AUTH` challenge is answered with an event signed by the pairing's transport key; the subscription is then sent again, and each event the relay refused with `auth-required` once more.
 
 ## 2. Capabilities (`pwc.getCapabilities`)
 
@@ -117,6 +161,10 @@ A method an account does not support fails with `UNSUPPORTED_OPERATION`.
 | Operations awaiting approval when a snapshot is loaded | `failed`, `INTERNAL_ERROR`, `retryable: true` | — |
 | Unfinished Operations when their grant is revoked or expires | `failed` with `PERMISSION_REVOKED` at once; the prompt is withdrawn | Core §7, step 6 |
 | Unfinished Operations at `local.unpair` | The same, including `session.requestPermissions` | LOCAL §5.7 |
+| Unfinished Operations at `remote.unpair` | The same | REMOTE §6 |
+| Transport keys of a REMOTE pairing | The Client's key is pinned at pairing; the Provider's is new for each pairing | REMOTE §3 |
+| Requests of one REMOTE pairing | Run concurrently, at most 16 unanswered | REMOTE §8 |
+| Idle REMOTE pairings | Never ended by the Provider | REMOTE §7 |
 
 ## 5. Signing and messages
 
@@ -172,13 +220,19 @@ provider.notify(BackendEvent::BalanceChanged { account_id });   // the host repo
 provider.revoke_grant(&grant_id);                                // the User revokes a grant in the wallet
 provider.unpair_client(&client_id);                              // the User unpairs a Client in the wallet
 provider.paired_clients();                                       // the list of paired Clients (LOCAL §5.7)
+
+let remote = remote::start(provider.clone(), "pwc-provider", &relays)?;   // inside a Tokio runtime; serves the stored pairings
+let client: PairedClient = remote.pair("pwc-remote://…").await?;          // prompts the User, then sends remote.paired
+drop(remote);                                                             // closes the relay connections; the pairings stay in the state
 ```
+
+`remote::start` fails with `RemoteError::InvalidRelay` for an empty list, more than 8 relays or a URL that is not accepted. Keep at most one `Remote` per Provider. `PairedClient.remote` and `Requester.remote` hold the Client's transport key and relays for a REMOTE pairing and are `None` for a LOCAL one; a REMOTE pairing has an empty `peer`. `remote::sas(client_key, provider_key, secret)` computes the code of REMOTE §4.4.
 
 Backend methods are never called concurrently with each other. They are called without the Provider's state lock: while one waits, the handshake, pairing, `local.unpair`, prompt answers and the host's calls above go on, and a backend method may call `notify`. A panic while handling a Core request is answered with `INTERNAL_ERROR`.
 
 ## 8. Java Provider SDK
 
-Module and package `org.bitcoinpurity.pwc.provider`, version 0.2.1. Sections 1 to 7 apply unchanged. "Nullable" means the field is `null` when the Rust field is `None`.
+Module and package `org.bitcoinpurity.pwc.provider`, version 0.3.0. Sections 1 to 7 apply unchanged. "Nullable" means the field is `null` when the Rust field is `None`.
 
 ### 8.1 Provider and server
 
@@ -200,10 +254,14 @@ Module and package `org.bitcoinpurity.pwc.provider`, version 0.2.1. Sections 1 t
 | `LocalServer.start(Provider, Path dir)`, `start(Provider, Path dir, String providerId)` | `local::bind` and `local::serve` | macOS and Linux; `UnsupportedOperationException` on Windows |
 | `EndpointException` | `EndpointError` | Kind `UNSAFE_DIRECTORY`, `PATH_TOO_LONG`, `ALREADY_RUNNING`, `NAME_TAKEN` (Windows) or `IO`, and the path or pipe name |
 | `Path path()`, `void close()` | `Endpoint::path`, dropping `serve` | The socket path or pipe name; `close` returns after the socket file is removed |
+| `RemoteServer.start(Provider, List<String> relays)`, `start(Provider, String providerId, List<String> relays)` | `remote::start` | `PROVIDER_ID` without `providerId`. Throws `RemoteException` with kind `INVALID_RELAY` |
+| `PairedClient pair(String uri)` | `Remote::pair` | Blocks until the pairing is made or fails. Throws `RemoteException`; `IllegalStateException` when the server is closed, also while the call waits |
+| `void close()` of `RemoteServer` | dropping the `Remote` | Closes the relay connections; the pairings stay in the Provider's state |
+| `RemoteException` | `RemoteError` | Kind `INVALID_RELAY`, `INVALID_URI`, `REFUSED`, `EXPIRED` or `RELAY_UNAVAILABLE` |
 
 `Config` (record, `Config.defaults()`, `toBuilder()`): `providerName`, `providerVersion`, `limits`, `helloTimeout`, `authTimeout`, `pairingTimeout`, `approvalTimeout`, `reservationTtl` (`Duration`), `pairingLimit`, `authFailureLimit` (`RateLimit(int max, Duration window)`), `authFailureDelay`, `promptLimit`, `eventBuffer` (`int`). `Limits` (record, `Limits.defaults()`, `toBuilder()`): `maxPageSize`, `maxPsbtBytes`, `maxCombinePsbts`, `maxRawTransactionBytes`, `maxMessageBytes`, `maxConcurrentOperations`, `operationRetentionSeconds`, `highFeeRate` (`long`, sat/kvB).
 
-`PairedClient(clientId, claimedName, claimedDescription nullable, Instant pairedAt, Instant lastConnectedAt, PeerInfo peer)`. `Grant(grantId, clientId, network, List<String> scopes, walletIds, accountIds, Instant createdAt, Instant expiresAt nullable, GrantStatus status, GrantConstraints constraints nullable)`; `GrantStatus`: `ACTIVE`, `REVOKED`, `EXPIRED`.
+`PairedClient(clientId, claimedName, claimedDescription nullable, Instant pairedAt, Instant lastConnectedAt, PeerInfo peer, RemotePeer remote nullable)`; `RemotePeer(String clientKey, List<String> relays)` is set for a REMOTE pairing, whose `peer` has two nulls. `Grant(grantId, clientId, network, List<String> scopes, walletIds, accountIds, Instant createdAt, Instant expiresAt nullable, GrantStatus status, GrantConstraints constraints nullable)`; `GrantStatus`: `ACTIVE`, `REVOKED`, `EXPIRED`.
 
 ### 8.2 Prompts
 
@@ -212,13 +270,14 @@ Module and package `org.bitcoinpurity.pwc.provider`, version 0.2.1. Sections 1 t
 | Class | `request()` | Answer |
 |---|---|---|
 | `PairingPrompt` | `PairingRequest(claimedName, claimedDescription nullable, pairingCode, PeerInfo peer)` | `approve()`, `reject()` |
+| `RemotePairingPrompt` | `RemotePairingRequest(claimedName, List<String> relays, sas, clientKey)` | `approve()`, `reject()` |
 | `PermissionPrompt` | `PermissionRequest(Requester requester, List<String> scopes, network nullable, walletIds, accountIds, Instant expiresAt nullable, GrantConstraints constraints nullable)` | `grant(GrantChoice)`, `reject()` |
 | `PsbtSignPrompt` | `PsbtSignRequest(requester, accountId, network, List<Integer> inputsToSign, int inputCount, List<OutputSummary> outputs, long feeSats, long feeRateSatPerKvb, byte[] psbt)` | `approve()`, `reject()` |
 | `MessageSignPrompt` | `MessageSignRequest(requester, accountId, network, address, message, MessageFormat format)` | `approve()`, `reject()` |
 
 - Every prompt: `boolean isWithdrawn()`; `toString()` is the Rust `Display` text.
 - A second answer throws `IllegalStateException`. An answer to a withdrawn prompt has no effect.
-- `PeerInfo(Integer pid nullable, Path executable nullable)`, `Requester(clientId, claimedName, PeerInfo peer)`, `GrantConstraints(Long maxAmountSatsPerRequest nullable, Instant validUntil nullable)`, `GrantChoice(network, List<String> scopes, walletIds, accountIds, Instant expiresAt nullable, GrantConstraints constraints nullable)`, `OutputSummary(address nullable, String scriptPubKey hex, long amountSats, boolean toThisAccount)`.
+- `PeerInfo(Integer pid nullable, Path executable nullable)`, `Requester(clientId, claimedName, PeerInfo peer, RemotePeer remote nullable)`, `GrantConstraints(Long maxAmountSatsPerRequest nullable, Instant validUntil nullable)`, `GrantChoice(network, List<String> scopes, walletIds, accountIds, Instant expiresAt nullable, GrantConstraints constraints nullable)`, `OutputSummary(address nullable, String scriptPubKey hex, long amountSats, boolean toThisAccount)`.
 
 ### 8.3 Backend
 
@@ -258,7 +317,7 @@ Enums: `WalletKind`, `WalletState`, `ScriptType`, `MessageFormat` (`BIP322_SIMPL
 
 ### 8.4 Demo program
 
-`java --enable-native-access=ALL-UNNAMED -cp <classpath> org.bitcoinpurity.pwc.provider.demo.Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N]`, with the behavior of section 2.4 of the product specification. `./gradlew run --args="--approve auto"` runs it; `./gradlew installDist` writes the start script `build/install/pwc-provider-java/bin/pwc-provider-java`, which uses `JAVA_HOME`.
+`java --enable-native-access=ALL-UNNAMED -cp <classpath> org.bitcoinpurity.pwc.provider.demo.Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...`, with the behavior of section 2.4 of the product specification, including pairing URIs on standard input. `./gradlew run --args="--approve auto"` runs it; `./gradlew installDist` writes the start script `build/install/pwc-provider-java/bin/pwc-provider-java`, which uses `JAVA_HOME`.
 
 # PWC LOCAL Client (Rust)
 

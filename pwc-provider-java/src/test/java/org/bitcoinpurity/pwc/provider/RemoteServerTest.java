@@ -135,6 +135,28 @@ class RemoteServerTest {
         }
     }
 
+    @Test
+    void closeEndsAPairingThatWaitsForTheUser() throws Exception {
+        BlockingQueue<Prompt> prompts = new LinkedBlockingQueue<>();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        String uri = "pwc-remote://79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+                + "?v=1&secret=000102030405060708090a0b0c0d0e0f&relay=wss%3A%2F%2Frelay.example&name=App";
+        try (MemoryBackend memory = MemoryBackend.demo();
+                Provider provider = Provider.create(memory, Config.defaults(), prompts::add)) {
+            RemoteServer server = RemoteServer.start(provider, List.of("wss://relay.example"));
+            Future<PairedClient> pairing = pool.submit(() -> server.pair(uri));
+            RemotePairingPrompt prompt = next(prompts, RemotePairingPrompt.class);
+            assertEquals(List.of("wss://relay.example"), prompt.request().relays());
+            server.close();
+            ExecutionException e = assertThrows(ExecutionException.class, () -> pairing.get(20, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, e.getCause());
+            assertTrue(prompt.isWithdrawn());
+            assertTrue(provider.pairedClients().isEmpty());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     /** The demo is given {@code --dir}, which Windows does not have. */
     @Test
     @DisabledOnOs(OS.WINDOWS)
