@@ -38,10 +38,11 @@ const PART_BYTES: usize = 6000;
 const CLOCK_WINDOW_SECS: u64 = 300;
 const ID_MEMORY: Duration = Duration::from_secs(600);
 const PART_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long `remote.paired` may take to reach one relay of the Client.
+/// How long it may take until one relay of the Provider has the subscription and one relay of the Client has
+/// accepted `remote.paired`.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the connections of an ending pairing may take to send what is queued and close.
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug)]
 pub enum RemoteError {
@@ -301,6 +302,8 @@ struct Links {
     relays: HashMap<String, mpsc::Sender<relay::Publish>>,
     tasks: JoinSet<()>,
     inbound: mpsc::Sender<Event>,
+    /// Notified when one of the Provider's relays has the subscription.
+    listening: Arc<Notify>,
 }
 
 impl Links {
@@ -321,6 +324,7 @@ impl Links {
             relays: HashMap::new(),
             tasks: JoinSet::new(),
             inbound,
+            listening: Arc::new(Notify::new()),
         };
         links.publish_to(publish);
         (links, events)
@@ -338,7 +342,7 @@ impl Links {
                 self.tasks.spawn(relay::run(
                     url.clone(),
                     self.keys.clone(),
-                    listen.contains(url),
+                    listen.contains(url).then(|| self.listening.clone()),
                     rx,
                     self.inbound.clone(),
                 ));
@@ -348,9 +352,9 @@ impl Links {
         while self.tasks.try_join_next().is_some() {}
     }
 
-    /// Encrypts, signs and publishes a whole message, split when it is large. `written` is notified once the
-    /// last event was written to a relay.
-    fn send(&self, message: &[u8], written: Option<&Arc<Notify>>) {
+    /// Encrypts, signs and publishes a whole message, split when it is large. `accepted` is notified once a
+    /// relay accepted the last event.
+    fn send(&self, message: &[u8], accepted: Option<&Arc<Notify>>) {
         let parts = split(message);
         for (i, part) in parts.iter().enumerate() {
             let content = nip44::encrypt(self.keys.secret_key(), &self.client_key, part, nip44::Version::V2)
@@ -365,7 +369,7 @@ impl Links {
                 let _ = self.relays[url].try_send(relay::Publish {
                     id: event.id.to_hex(),
                     text: text.clone(),
-                    written: written.filter(|_| i + 1 == parts.len()).cloned(),
+                    accepted: accepted.filter(|_| i + 1 == parts.len()).cloned(),
                 });
             }
         }
@@ -637,9 +641,14 @@ impl Remote {
         });
         let transport_key = keys.secret_key().to_secret_bytes();
         let links = Links::new(keys, uri.client_key, self.relays.clone(), uri.relays.clone(), buffer);
-        let written = Arc::new(Notify::new());
-        links.0.send(&notification("remote.paired", paired), Some(&written));
-        if tokio::time::timeout(SEND_TIMEOUT, written.notified()).await.is_err() {
+        let accepted = Arc::new(Notify::new());
+        let announce = async {
+            // The Client answers on the Provider's relays as soon as it has the message.
+            links.0.listening.notified().await;
+            links.0.send(&notification("remote.paired", paired), Some(&accepted));
+            accepted.notified().await;
+        };
+        if tokio::time::timeout(SEND_TIMEOUT, announce).await.is_err() {
             return Err(RemoteError::RelayUnavailable);
         }
         let peer = RemotePeer {

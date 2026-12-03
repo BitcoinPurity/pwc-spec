@@ -55,8 +55,8 @@ Pairing, `Remote::pair(uri)`:
 | The URI is malformed, of another version, or its relay list is not accepted | `RemoteError::InvalidUri`, no prompt | Nothing |
 | The User refuses | `RemoteError::Refused` | `remote.pairingRejected`, once, without waiting for a relay |
 | No answer within `pairing_timeout` (300 seconds) | `RemoteError::Expired` | Nothing |
-| The User approves, and a relay of the Client takes the event within 10 seconds | The `PairedClient` | `remote.paired` |
-| The User approves, and no relay takes it | `RemoteError::RelayUnavailable`; no pairing is kept | Nothing arrives |
+| The User approves; within 10 seconds a relay of the Provider confirms the subscription (`EOSE`) and then a relay of the Client accepts the event (`OK` true) | The `PairedClient` | `remote.paired` |
+| The User approves, and that does not happen in time: no relay is reached, or the Client's relays refuse the event | `RemoteError::RelayUnavailable`; no pairing is kept | Nothing, or a `remote.paired` that no pairing stands behind |
 
 The `return` parameter of the URI and unknown parameters are ignored.
 
@@ -77,7 +77,8 @@ Other rules:
 - A request while 16 requests of the pairing are unanswered: `RATE_LIMITED`. A request with the id of an unanswered request: `-32600`.
 - A plaintext that is not JSON: `-32700` with `id` `null`. A batch or a message that is not a request: `-32600`. A notification from the Client is ignored.
 - `pwc.event` is sent to a Client holding `events:read`. When the pairing's output buffer (`event_buffer`) is full, the event is dropped.
-- Relay connections: one per pairing and relay. Reconnection after 1 second, doubling to at most 60. A ping every 30 seconds; a connection silent for 90 seconds is replaced, and so is one on which a relay message above 262144 bytes arrives.
+- Relay connections: one per pairing and relay. Reconnection after 1 second, doubling to at most 60. A ping every 30 seconds; a connection silent for 90 seconds is replaced, and so is one on which a relay message above 262144 bytes arrives. A connection that is no longer used waits up to 2 seconds for the relay's `OK` to the events it sent, then closes.
+- An event the relay refuses with `OK` false is not sent again, except after NIP-42 authentication.
 - NIP-42: an `AUTH` challenge is answered with an event signed by the pairing's transport key; the subscription is then sent again, and each event the relay refused with `auth-required` once more.
 
 ## 2. Capabilities (`pwc.getCapabilities`)

@@ -277,6 +277,62 @@ async fn pairing_fails_when_no_relay_of_the_client_takes_the_message() {
     assert!(s.h.provider.paired_clients().is_empty());
 }
 
+/// A relay that queues its input drops what a connection sent just before it closed, so the Provider waits for
+/// the relay's `OK` before it closes a connection.
+#[tokio::test]
+async fn the_last_message_reaches_a_relay_that_takes_time() {
+    let mut h = Harness::start(Config::default()).await;
+    let relay = Relay::slow().await;
+    let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&relay.url)).unwrap();
+
+    let mut refused = RemoteClient::new(&[&relay]).await;
+    let mut c = RemoteClient::new(&[&relay]).await;
+    // Until the relay has the subscriptions of the two Clients.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let uri = refused.uri();
+    let (outcome, _) = tokio::join!(remote.pair(&uri), async {
+        match h.next_prompt().await {
+            Prompt::RemotePairing { reply, .. } => reply.send(false).unwrap(),
+            _ => panic!("expected a remote pairing prompt"),
+        }
+    });
+    assert!(matches!(outcome, Err(RemoteError::Refused)));
+    assert_eq!(refused.recv().await["method"], "remote.pairingRejected");
+
+    pair(&mut h, &remote, &mut c).await;
+    assert_eq!(c.ok("remote.unpair", json!({})).await, json!({"unpaired": true}));
+}
+
+/// The Client answers `remote.paired` on the Provider's relays at once, so the Provider subscribes there before
+/// it sends the message.
+#[tokio::test]
+async fn the_provider_listens_on_its_relays_before_it_announces_them() {
+    let mut h = Harness::start(Config::default()).await;
+    let (own, of_client) = (Relay::slow().await, Relay::start().await);
+    let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&own.url)).unwrap();
+    let mut c = RemoteClient::new(&[&of_client]).await;
+    pair(&mut h, &remote, &mut c).await;
+    assert_eq!(c.ok("remote.ping", json!({})).await, json!({}));
+}
+
+/// The pairing exists once a relay of the Client accepted `remote.paired`, not once it was sent.
+#[tokio::test]
+async fn pairing_fails_when_the_relay_of_the_client_refuses_the_message() {
+    let mut h = Harness::start(Config::default()).await;
+    let (own, refusing) = (Relay::start().await, Relay::refusing().await);
+    let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&own.url)).unwrap();
+    let c = RemoteClient::new(&[&refusing]).await;
+    let uri = c.uri();
+    let (outcome, _) = tokio::join!(remote.pair(&uri), async {
+        match h.next_prompt().await {
+            Prompt::RemotePairing { reply, .. } => reply.send(true).unwrap(),
+            _ => panic!("expected a remote pairing prompt"),
+        }
+    });
+    assert!(matches!(outcome, Err(RemoteError::RelayUnavailable)), "{outcome:?}");
+    assert!(h.provider.paired_clients().is_empty());
+}
+
 #[tokio::test]
 async fn remote_methods_and_json_rpc_errors() {
     let mut s = setup().await;

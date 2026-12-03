@@ -45,8 +45,19 @@ struct RelayState {
     events: broadcast::Sender<Value>,
     log: Mutex<Vec<Value>>,
     kill: broadcast::Sender<()>,
-    require_auth: bool,
+    mode: Mode,
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Plain,
+    RequireAuth,
+    Slow,
+    Refusing,
+}
+
+/// How long a slow relay takes to handle an event; a subscription takes it twice as long.
+const SLOW: Duration = Duration::from_millis(300);
 
 /// A relay on a loopback port that stores nothing: it sends each event to the subscriptions that match it.
 pub struct Relay {
@@ -64,23 +75,34 @@ impl Drop for Relay {
 
 impl Relay {
     pub async fn start() -> Relay {
-        Self::run(false).await
+        Self::run(Mode::Plain).await
+    }
+
+    /// A relay that handles each event and subscription some time after it arrived, and not at all if the
+    /// connection it came on has closed by then, as relays that queue their input do.
+    pub async fn slow() -> Relay {
+        Self::run(Mode::Slow).await
+    }
+
+    /// A relay that accepts no event: it answers each with `OK` false.
+    pub async fn refusing() -> Relay {
+        Self::run(Mode::Refusing).await
     }
 
     /// A relay that requires NIP-42 authentication: events only from an authenticated key, and subscriptions
     /// only for authenticated `#p` keys.
     pub async fn with_auth() -> Relay {
-        Self::run(true).await
+        Self::run(Mode::RequireAuth).await
     }
 
-    async fn run(require_auth: bool) -> Relay {
+    async fn run(mode: Mode) -> Relay {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let state = Arc::new(RelayState {
             events: broadcast::channel(1024).0,
             log: Mutex::new(Vec::new()),
             kill: broadcast::channel(4).0,
-            require_auth,
+            mode,
         });
         let task = tokio::spawn({
             let (state, url) = (state.clone(), url.clone());
@@ -126,11 +148,30 @@ async fn relay_connection(state: Arc<RelayState>, url: String, stream: TcpStream
     let mut subs: HashMap<String, Value> = HashMap::new();
     let mut authed: HashSet<String> = HashSet::new();
     let challenge = hex(&random::<16>());
-    if state.require_auth {
+    let require_auth = state.mode == Mode::RequireAuth;
+    if require_auth {
         let _ = sink.send(text(json!(["AUTH", challenge]))).await;
     }
+    let accept = |e: &Value| {
+        state.log.lock().unwrap().push(e.clone());
+        let _ = state.events.send(e.clone());
+        json!(["OK", e["id"], true, ""])
+    };
+    // The messages a slow relay has not handled yet.
+    let mut queued: Vec<(tokio::time::Instant, Value)> = Vec::new();
     loop {
+        let due = queued.iter().map(|(at, _)| *at).min();
         let reply = tokio::select! {
+            _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
+                let first = queued.iter().position(|(at, _)| Some(*at) == due).unwrap();
+                let (_, m) = queued.remove(first);
+                if m[0] == "EVENT" {
+                    vec![accept(&m[1])]
+                } else {
+                    subs.insert(m[1].as_str().unwrap().into(), m[2].clone());
+                    vec![json!(["EOSE", m[1]])]
+                }
+            }
             m = stream.next() => {
                 let Some(Ok(m)) = m else { break };
                 let Message::Text(t) = m else { continue };
@@ -138,18 +179,24 @@ async fn relay_connection(state: Arc<RelayState>, url: String, stream: TcpStream
                 match m[0].as_str().unwrap() {
                     "EVENT" => {
                         let e = &m[1];
-                        if state.require_auth && !authed.contains(e["pubkey"].as_str().unwrap()) {
+                        if require_auth && !authed.contains(e["pubkey"].as_str().unwrap()) {
                             vec![json!(["OK", e["id"], false, "auth-required: authenticate to publish"])]
+                        } else if state.mode == Mode::Refusing {
+                            vec![json!(["OK", e["id"], false, "blocked: this relay takes no events"])]
+                        } else if state.mode == Mode::Slow {
+                            queued.push((tokio::time::Instant::now() + SLOW, m.clone()));
+                            vec![]
                         } else {
-                            state.log.lock().unwrap().push(e.clone());
-                            let _ = state.events.send(e.clone());
-                            vec![json!(["OK", e["id"], true, ""])]
+                            vec![accept(e)]
                         }
                     }
                     "REQ" => {
-                        let allowed = !state.require_auth
+                        let allowed = !require_auth
                             || m[2]["#p"].as_array().is_some_and(|k| k.iter().all(|k| authed.contains(k.as_str().unwrap())));
-                        if allowed {
+                        if state.mode == Mode::Slow {
+                            queued.push((tokio::time::Instant::now() + 2 * SLOW, m.clone()));
+                            vec![]
+                        } else if allowed {
                             subs.insert(m[1].as_str().unwrap().into(), m[2].clone());
                             vec![json!(["EOSE", m[1]])]
                         } else {

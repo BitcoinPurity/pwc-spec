@@ -207,7 +207,8 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 | Connections | One WebSocket per pairing and relay, so a relay cannot link two pairings through one subscription. Reconnection after 1 second, doubling to at most 60; a ping every 30 seconds, and a new connection after 90 seconds of silence |
 | Pairing prompt | A fifth prompt kind, `RemotePairing`, with the claimed name, the Client's relays, the SAS and the Client's transport key. It waits `pairing_timeout` |
 | Refusal | `remote.pairingRejected` is sent once, without waiting for it |
-| `remote.paired` | The pairing exists once this message was written to one of the Client's relays. If none takes it within 10 seconds, `pair` fails and nothing is kept |
+| `remote.paired` | Sent once one of the Provider's relays has the subscription (`EOSE`), because the Client answers there at once. The pairing exists once one of the Client's relays accepted the message (`OK` true). If that does not happen within 10 seconds, `pair` fails and nothing is kept |
+| Closing a connection | A relay may drop what a connection sent just before it closed. A connection that is no longer used waits up to 2 seconds for the relay's `OK` to what it sent, then closes |
 | Session | One per pairing, with the `session_id` of `remote.paired`. It is open while the transport runs |
 | Requests | Requests of one pairing run concurrently, at most 16 at a time; one more gets `RATE_LIMITED` |
 | `max_message_bytes` | 1048576. The parts a pairing holds for unfinished messages never exceed it together |
@@ -217,7 +218,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 | NIP-42 | An `AUTH` challenge is answered with the pairing's transport key; the subscription and the events the relay refused for lack of authentication are then sent again, once |
 | Demo binary | `--relay URL`, repeatable, starts REMOTE. A line on standard input that starts with `pwc-remote://` is a pairing URI |
 | Java SDK | `RemoteServer` (`start`, `pair`, `close`), `RemotePairingPrompt`, `RemoteException`, and `remote` in `PairedClient` and `Requester`. Version 0.3.0, published on a tag `pwc-provider-java-v0.3.0` |
-| Tests | A relay and a REMOTE Client inside the tests (`pwc-provider/tests/common/remote.rs`). The example program `remote_peer` runs them for the Java tests |
+| Tests | A relay and a REMOTE Client inside the tests (`pwc-provider/tests/common/remote.rs`). The example program `remote_peer` runs them for the Java tests; with `--relay URL` its Client uses an existing relay, for example a public one |
 | Method | Test first |
 
 ### 9.3 Out of scope
@@ -234,6 +235,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 - Every message the Provider sends validates against `pwc-schema/pwc-transport-remote-0.1.0.schema.json`.
 - The demo binary with `--relay` pairs from a URI on its standard input and answers the Client.
 - `./gradlew build` in `pwc-provider-java/` passes; its tests pair a Java Provider with `remote_peer`, compare the SAS, answer requests, are unpaired by the Client, and refuse a pairing.
+- A relay that handles its input late receives the last message of a pairing before the connection closes, and the first request of a Client is answered when the Provider's relay is slower than the Client's.
 - The process still has no TCP or UDP listener.
 - The checks of sections 4, 6.4, 7.3 and 8.3 still pass.
 

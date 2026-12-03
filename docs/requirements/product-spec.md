@@ -8,7 +8,7 @@ Kept consistent with `input/requirements.md`. The specifications in `specs/` are
 |---|---|
 | Library `pwc_provider` | For embedding in a host wallet: protocol layer, LOCAL transport, the Provider side of the REMOTE transport, backend trait, in-memory backend, state save and load |
 | Demo binary `pwc-provider` | Runs a LOCAL Provider on the in-memory backend, and with `--relay` a REMOTE one, for Client development and conformance testing |
-| Example `remote_peer` | A relay and a REMOTE Client in one process, the ones of the tests, to try a Provider by hand (`cargo run --example remote_peer`) |
+| Example `remote_peer` | A relay and a REMOTE Client in one process, the ones of the tests, to try a Provider by hand (`cargo run --example remote_peer`). With `--relay URL` the Client uses that relay, for example a public one, instead |
 
 ## 2. Features
 
@@ -65,13 +65,13 @@ The Provider side of REMOTE v0.1.0: Clients on other devices, through Nostr rela
 
 - The host starts it with the Provider's relays and calls `pair` with the `pwc-remote:` URI the User scanned or opened. LOCAL and REMOTE can serve one Provider at the same time.
 - Relays are `wss:` URLs; `ws:` is accepted to a loopback host only, for tests and local development. A list has at most 8 relays. A URI of another version, with a malformed key or secret, or without a usable relay is refused before any prompt.
-- Pairing: a fresh transport key per pairing. The prompt shows the claimed name, the Client's relays, its transport key and the 6-digit SAS of REMOTE §4.4, and waits `pairing_timeout`. On approval `remote.paired` goes to the Client's relays; the pairing exists once one relay took it, and if none does within 10 seconds, `pair` fails and nothing is kept. On refusal `remote.pairingRejected` is sent once.
+- Pairing: a fresh transport key per pairing. The prompt shows the claimed name, the Client's relays, its transport key and the 6-digit SAS of REMOTE §4.4, and waits `pairing_timeout`. On approval the Provider first waits until one of its relays has the subscription, because the Client answers there at once; `remote.paired` then goes to the Client's relays. The pairing exists once one of them accepted it (`OK` true); if that does not happen within 10 seconds, `pair` fails and nothing is kept. On refusal `remote.pairingRejected` is sent once.
 - Events are of kind 27180, signed, encrypted with NIP-44 version 2, and carry one `p` tag. An event is dropped without an answer if it is not from the paired Client's key, has other tags, fails verification or decryption, is more than 300 seconds from the Provider's clock, or has an id seen in the last 600 seconds (REMOTE §5.4, §5.5).
 - A message above 8192 bytes is sent in parts of at most 6000 bytes. Incoming parts are put together in any order, dropped when a message is not complete after 120 seconds, and refused when a message would exceed `max_message_bytes`, 1048576; the parts held for one pairing never exceed that together.
 - `remote.ping`, `remote.updateRelays` and `remote.unpair` are implemented. `remote.unpair` and the host's `unpair_client` delete the pairing and revoke the Client's grants.
 - One session per pairing, with the `session_id` of `remote.paired`; it is open while the transport runs, also across restarts with a saved state. Requests of one pairing run concurrently, at most 16 at a time; one more gets `RATE_LIMITED`.
 - A Client holding `events:read` receives `pwc.event`. An event that does not fit a pairing's output buffer is dropped, and the pairing stays.
-- Each pairing has its own connection to each of its relays, so that a relay cannot link two pairings through one subscription. A lost connection is made again after 1 second, doubling to at most 60; a connection silent for 90 seconds is replaced. A pairing keeps listening on the Provider relays it announced, also after a restart with other relays.
+- Each pairing has its own connection to each of its relays, so that a relay cannot link two pairings through one subscription. A lost connection is made again after 1 second, doubling to at most 60; a connection silent for 90 seconds is replaced. A connection that is no longer used, after `remote.unpair`, a refusal or a change of relays, waits up to 2 seconds for the relay's `OK` to what it sent before it closes, because a relay may drop what arrived just before the close. A pairing keeps listening on the Provider relays it announced, also after a restart with other relays.
 - A relay that asks for NIP-42 authentication is answered with the pairing's transport key; the subscription and the events it refused are then sent again, once.
 - The process opens no TCP or UDP listener; it connects out to the relays.
 
@@ -97,6 +97,7 @@ The `limits` values are in `docs/api-contract.md`.
 - `mainnet` and `signet` are in-memory simulations too.
 - There is no official runner for the Core C-xx tests; this project's integration tests cover them, which is not a claim of official conformance.
 - No Taproot, multisignature or delegation. `psbt.combine` returns `PSBT_CONFLICT` for conflicting Taproot signature fields without verifying them.
+- REMOTE: an event that a relay refuses, for example as rate-limited, is not sent again; its message is lost, and the Client retries the request (REMOTE §8). Relays that limit writes to a few events per minute do not suit messages of many parts.
 - REMOTE: the Provider side only. A host cannot change the relays of an existing pairing (`remote.relaysChanged` is not sent). Pairings that stay unused are not ended, and `session.expired` is not sent. `wake_url` and the rest of MOBILE are not implemented. There is no REMOTE conformance runner; this project's tests cover the Provider tests R-03, R-05 to R-12, R-14, R-15 and R-18, and the others are Client tests.
 
 ## 6. Java Provider SDK

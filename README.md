@@ -52,7 +52,7 @@ cd pwc-provider && cargo test
 cargo run -- --dir /tmp/pwc/run --approve auto
 ```
 
-With `--relay wss://…` the demo also serves Clients on other devices (REMOTE): a line on its standard input that starts with `pwc-remote://` is the pairing URI of such a Client. `cargo run --example remote_peer` starts a relay and a Client on this computer to try it with.
+With `--relay wss://…` the demo also serves Clients on other devices (REMOTE): a line on its standard input that starts with `pwc-remote://` is the pairing URI of such a Client. `cargo run --example remote_peer` starts a relay and a Client on this computer to try it with; `cargo run --example remote_peer -- --relay wss://…` starts only the Client, on a relay that exists.
 
 The Java Provider SDK needs Java 25 and the same Rust toolchain; Gradle builds the native library and runs the tests, including the LOCAL runner against the Java demo program on macOS and Linux. It runs on Linux, macOS and Windows (over a named pipe), and is published as `org.bitcoinpurity.pwc:pwc-provider-java` on GitHub Packages with the native libraries of four platforms (Linux x86_64 and aarch64, macOS on Apple silicon, Windows x86_64):
 

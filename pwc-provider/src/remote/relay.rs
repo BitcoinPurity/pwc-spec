@@ -25,10 +25,13 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(60);
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a connection that is no longer used waits for the relay's answers to what it sent.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Larger than any event of this profile: NIP-44 carries at most 65,535 bytes of plaintext.
 const MAX_RELAY_MESSAGE_BYTES: usize = 262_144;
-/// Events kept to send again when the relay asks for authentication first (NIP-42).
+/// The last events sent, kept until the relay answers them and to send again when it asks for authentication
+/// first (NIP-42).
 const KEPT_EVENTS: usize = 32;
 /// Events that wait for a connection.
 const QUEUE: usize = 256;
@@ -38,8 +41,17 @@ pub(super) struct Publish {
     pub id: String,
     /// The `["EVENT", …]` message.
     pub text: String,
-    /// Notified once the message was written to the relay.
-    pub written: Option<Arc<Notify>>,
+    /// Notified once the relay accepted the event (`OK` true).
+    pub accepted: Option<Arc<Notify>>,
+}
+
+/// An event sent on a connection.
+struct Sent {
+    id: String,
+    text: String,
+    accepted: Option<Arc<Notify>>,
+    /// Whether the relay accepted or refused it; a request to authenticate first is not an answer.
+    answered: bool,
 }
 
 fn tls() -> Arc<rustls::ClientConfig> {
@@ -82,12 +94,13 @@ enum End {
     Lost,
 }
 
-/// Keeps a connection to `url` until `publish` is closed and empty. Events to `keys` that the relay delivers go
-/// to `inbound` unverified.
+/// Keeps a connection to `url` until `publish` is closed and empty. With `listening`, it subscribes for events
+/// to `keys`: those the relay delivers go to `inbound` unverified, and `listening` is notified each time the
+/// relay has the subscription.
 pub(super) async fn run(
     url: String,
     keys: Keys,
-    subscribe: bool,
+    listening: Option<Arc<Notify>>,
     mut publish: mpsc::Receiver<Publish>,
     inbound: mpsc::Sender<Event>,
 ) {
@@ -95,7 +108,7 @@ pub(super) async fn run(
     loop {
         if let Ok(Ok(socket)) = tokio::time::timeout(CONNECT_TIMEOUT, connect(&url)).await {
             retry = FIRST_RETRY;
-            if let End::Released = session(socket, &url, &keys, subscribe, &mut publish, &inbound).await {
+            if let End::Released = session(socket, &url, &keys, &listening, &mut publish, &inbound).await {
                 return;
             }
         }
@@ -111,43 +124,49 @@ async fn session(
     socket: Socket,
     url: &str,
     keys: &Keys,
-    subscribe: bool,
+    listening: &Option<Arc<Notify>>,
     publish: &mut mpsc::Receiver<Publish>,
     inbound: &mpsc::Sender<Event>,
 ) -> End {
     let (mut sink, mut stream) = socket.split();
     let filter = json!({"kinds": [KIND], "#p": [keys.public_key().to_hex()]});
     let request = || text(json!(["REQ", "pwc", filter]));
+    let subscribe = listening.is_some();
     if subscribe && sink.send(request()).await.is_err() {
         return End::Lost;
     }
     let mut authenticated = false;
-    let mut kept: VecDeque<(String, String)> = VecDeque::new();
+    let mut kept: VecDeque<Sent> = VecDeque::new();
+    // Set when the pairing stopped using this relay: until then the relay may answer what was sent.
+    let mut released: Option<Instant> = None;
     // Events the relay refused before it was answered, and events already sent a second time.
     let mut refused: Vec<String> = Vec::new();
     let mut repeated: HashSet<String> = HashSet::new();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     let mut heard = Instant::now();
     loop {
+        if released.is_some_and(|until| kept.iter().all(|s| s.answered) || Instant::now() >= until) {
+            let _ = sink.close().await;
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, async { while stream.next().await.is_some() {} }).await;
+            return End::Released;
+        }
         let again: Vec<String> = tokio::select! {
-            p = publish.recv() => {
+            p = publish.recv(), if released.is_none() => {
                 let Some(p) = p else {
-                    let _ = sink.close().await;
-                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, async { while stream.next().await.is_some() {} }).await;
-                    return End::Released;
+                    // A relay may drop what a connection sent just before it closed: wait for its answers.
+                    released = Some(Instant::now() + ANSWER_TIMEOUT);
+                    continue;
                 };
                 if sink.send(Message::Text(p.text.clone().into())).await.is_err() {
                     return End::Lost;
                 }
-                if let Some(w) = p.written {
-                    w.notify_one();
-                }
                 if kept.len() == KEPT_EVENTS {
                     kept.pop_front();
                 }
-                kept.push_back((p.id, p.text));
+                kept.push_back(Sent { id: p.id, text: p.text, accepted: p.accepted, answered: false });
                 continue;
             }
+            _ = tokio::time::sleep_until(released.unwrap_or_else(Instant::now)), if released.is_some() => continue,
             m = stream.next() => {
                 let Some(Ok(m)) = m else { return End::Lost };
                 heard = Instant::now();
@@ -157,6 +176,12 @@ async fn session(
                     (Some("EVENT"), [_, _, event]) => {
                         if let Ok(event) = serde_json::from_value::<Event>(event.clone()) {
                             let _ = inbound.try_send(event);
+                        }
+                        continue;
+                    }
+                    (Some("EOSE"), _) => {
+                        if let Some(listening) = listening {
+                            listening.notify_one();
                         }
                         continue;
                     }
@@ -181,6 +206,15 @@ async fn session(
                             continue;
                         }
                     }
+                    (Some("OK"), [_, Value::String(id), Value::Bool(accepted), ..]) => {
+                        if let Some(sent) = kept.iter_mut().find(|s| s.id == *id) {
+                            sent.answered = true;
+                            if let Some(waiting) = sent.accepted.take().filter(|_| *accepted) {
+                                waiting.notify_one();
+                            }
+                        }
+                        continue;
+                    }
                     _ => continue,
                 }
             }
@@ -192,10 +226,10 @@ async fn session(
             }
         };
         for id in again {
-            let Some((_, text)) = kept.iter().find(|(k, _)| *k == id) else {
+            let Some(sent) = kept.iter().find(|s| s.id == id) else {
                 continue;
             };
-            if repeated.insert(id) && sink.send(Message::Text(text.clone().into())).await.is_err() {
+            if repeated.insert(id) && sink.send(Message::Text(sent.text.clone().into())).await.is_err() {
                 return End::Lost;
             }
         }
