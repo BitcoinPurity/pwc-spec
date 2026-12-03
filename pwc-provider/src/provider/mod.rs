@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use crate::backend::{AccountInfo, BackendEvent, Reserved, WalletBackend, WalletInfo, WalletState};
 use crate::error::{err, ErrorCode, PwcError};
 use crate::methods::{self, Resource};
-use crate::prompt::{PairingRequest, PeerInfo, Prompt, Requester};
+use crate::prompt::{PairingRequest, PeerInfo, Prompt, RemotePairingRequest, RemotePeer, Requester};
 use crate::types::{random_bytes, FeeRate, Id, Text, Timestamp};
 
 pub use grants::Grant;
@@ -115,15 +115,33 @@ pub struct PairedClient {
     pub claimed_name: Text,
     pub claimed_description: Option<Text>,
     pub paired_at: Timestamp,
+    /// For a REMOTE pairing: the time of its last accepted request.
     pub last_connected_at: Timestamp,
     pub peer: PeerInfo,
+    /// Present for a Client paired over REMOTE.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemotePeer>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct ClientRecord {
     info: PairedClient,
+    /// The LOCAL `client_secret`. A REMOTE pairing has a random one that no Client knows.
     #[serde(with = "hex32")]
     secret: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<RemoteRecord>,
+}
+
+/// What the Provider keeps of a REMOTE pairing besides `PairedClient::remote` (REMOTE §3, §4.3).
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct RemoteRecord {
+    /// The Provider's transport private key of this pairing.
+    #[serde(with = "hex32")]
+    pub transport_key: [u8; 32],
+    pub session_id: Id,
+    /// The relays the Provider announced in `remote.paired` and listens on.
+    pub relays: Vec<String>,
 }
 
 mod hex32 {
@@ -452,12 +470,111 @@ impl Provider {
             paired_at: now,
             last_connected_at: now,
             peer: request.peer.clone(),
+            remote: None,
         };
-        self.lock()
+        self.lock().state.clients.insert(
+            client_id.clone(),
+            ClientRecord {
+                info,
+                secret,
+                remote: None,
+            },
+        );
+        (client_id, secret)
+    }
+
+    /// Shows a REMOTE pairing prompt and waits for the User (REMOTE §4.2). The User started the pairing by
+    /// scanning the URI, so no rate limit applies.
+    pub(crate) async fn remote_pairing_prompt(&self, request: RemotePairingRequest) -> Result<(), PwcError> {
+        let (reply, answer) = oneshot::channel();
+        if self.prompts.send(Prompt::RemotePairing { request, reply }).is_err() {
+            return Err(err(ErrorCode::UserRejected, "Pairing refused"));
+        }
+        match tokio::time::timeout(self.config.pairing_timeout, answer).await {
+            Ok(Ok(true)) => Ok(()),
+            Ok(_) => Err(err(ErrorCode::UserRejected, "Pairing refused")),
+            Err(_) => Err(err(
+                ErrorCode::OperationExpired,
+                "Pairing prompt was not answered in time",
+            )),
+        }
+    }
+
+    /// Records a REMOTE pairing under the identifiers sent in `remote.paired`.
+    pub(crate) fn register_remote_client(
+        &self,
+        client_id: Id,
+        claimed_name: Text,
+        peer: RemotePeer,
+        record: RemoteRecord,
+    ) -> PairedClient {
+        let now = Timestamp::now();
+        let info = PairedClient {
+            client_id: client_id.clone(),
+            claimed_name,
+            claimed_description: None,
+            paired_at: now,
+            last_connected_at: now,
+            peer: PeerInfo::default(),
+            remote: Some(peer),
+        };
+        let record = ClientRecord {
+            info: info.clone(),
+            secret: random_bytes(),
+            remote: Some(record),
+        };
+        self.lock().state.clients.insert(client_id, record);
+        info
+    }
+
+    /// The REMOTE pairings.
+    pub(crate) fn remote_clients(&self) -> Vec<(PairedClient, RemoteRecord)> {
+        let inner = self.lock();
+        let clients = inner.state.clients.values();
+        clients
+            .filter_map(|c| Some((c.info.clone(), c.remote.clone()?)))
+            .collect()
+    }
+
+    /// Notes a request of a REMOTE Client; false if the Client is no longer paired.
+    pub(crate) fn touch_client(&self, client_id: &Id) -> bool {
+        match self.lock().state.clients.get_mut(client_id) {
+            Some(c) => {
+                c.info.last_connected_at = Timestamp::now();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `remote.updateRelays`: replaces the relays of a REMOTE Client.
+    pub(crate) fn set_client_relays(&self, client_id: &Id, relays: Vec<String>) {
+        if let Some(peer) = self
+            .lock()
             .state
             .clients
-            .insert(client_id.clone(), ClientRecord { info, secret });
-        (client_id, secret)
+            .get_mut(client_id)
+            .and_then(|c| c.info.remote.as_mut())
+        {
+            peer.relays = relays;
+        }
+    }
+
+    /// Opens the session of a REMOTE pairing, which keeps its identifier and the time of pairing (REMOTE §7).
+    pub(crate) fn resume_session(
+        &self,
+        session_id: &Id,
+        client: &PairedClient,
+        out: mpsc::Sender<Outbound>,
+        kill: Arc<Notify>,
+    ) {
+        let handle = SessionHandle {
+            client_id: client.client_id.clone(),
+            created_at: client.paired_at,
+            out,
+            kill,
+        };
+        self.lock().sessions.insert(session_id.clone(), handle);
     }
 
     /// Verifies a `local.authenticate` proof and returns the server proof (LOCAL §5.4).
@@ -508,6 +625,22 @@ impl Provider {
 
     pub(crate) fn close_session(&self, session_id: &Id) {
         self.lock().sessions.remove(session_id);
+    }
+
+    /// Closes the session of a REMOTE pairing unless a later `resume_session` replaced it.
+    pub(crate) fn end_session(&self, session_id: &Id, kill: &Arc<Notify>) {
+        let mut inner = self.lock();
+        if inner
+            .sessions
+            .get(session_id)
+            .is_some_and(|s| Arc::ptr_eq(&s.kill, kill))
+        {
+            inner.sessions.remove(session_id);
+        }
+    }
+
+    pub(crate) fn is_paired(&self, client_id: &Id) -> bool {
+        self.lock().state.clients.contains_key(client_id)
     }
 
     /// `local.unpair` for the Client of this session.
@@ -1214,6 +1347,7 @@ impl Provider {
             client_id: client_id.clone(),
             claimed_name: info.claimed_name.clone(),
             peer: info.peer.clone(),
+            remote: info.remote.clone(),
         })
     }
 

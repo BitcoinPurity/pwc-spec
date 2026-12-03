@@ -1,0 +1,577 @@
+//! A Nostr relay and a REMOTE Client for the tests (PWC-TRANSPORT-REMOTE-001 v0.1.0). The example program
+//! `remote_peer` uses them too.
+#![allow(dead_code)]
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use futures_util::stream::SplitSink;
+use futures_util::{SinkExt, StreamExt};
+use nostr::event::{Event, EventBuilder, FinalizeEvent, Kind, Tag};
+use nostr::key::{Keys, PublicKey};
+use nostr::nips::nip42::ClientAuthentication;
+use nostr::nips::nip44;
+use nostr::types::{RelayUrl, Timestamp};
+use serde_json::{json, Value};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+pub const WAIT: Duration = Duration::from_secs(5);
+pub const KIND: u16 = 27180;
+
+fn hex(bytes: &[u8]) -> String {
+    bitcoin::hex::DisplayHex::to_lower_hex_string(bytes)
+}
+
+fn random<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    getrandom::getrandom(&mut b).unwrap();
+    b
+}
+
+pub fn now() -> u64 {
+    Timestamp::now().as_secs()
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Relay
+
+struct RelayState {
+    events: broadcast::Sender<Value>,
+    log: Mutex<Vec<Value>>,
+    kill: broadcast::Sender<()>,
+    require_auth: bool,
+}
+
+/// A relay on a loopback port that stores nothing: it sends each event to the subscriptions that match it.
+pub struct Relay {
+    pub url: String,
+    state: Arc<RelayState>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.task.abort();
+        let _ = self.state.kill.send(());
+    }
+}
+
+impl Relay {
+    pub async fn start() -> Relay {
+        Self::run(false).await
+    }
+
+    /// A relay that requires NIP-42 authentication: events only from an authenticated key, and subscriptions
+    /// only for authenticated `#p` keys.
+    pub async fn with_auth() -> Relay {
+        Self::run(true).await
+    }
+
+    async fn run(require_auth: bool) -> Relay {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let state = Arc::new(RelayState {
+            events: broadcast::channel(1024).0,
+            log: Mutex::new(Vec::new()),
+            kill: broadcast::channel(4).0,
+            require_auth,
+        });
+        let task = tokio::spawn({
+            let (state, url) = (state.clone(), url.clone());
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(relay_connection(state.clone(), url.clone(), stream));
+                }
+            }
+        });
+        Relay { url, state, task }
+    }
+
+    /// Every event the relay accepted, in order.
+    pub fn events(&self) -> Vec<Value> {
+        self.state.log.lock().unwrap().clone()
+    }
+
+    /// Closes every open connection; the relay keeps accepting new ones.
+    pub fn drop_connections(&self) {
+        let _ = self.state.kill.send(());
+    }
+}
+
+fn matches(filter: &Value, event: &Value) -> bool {
+    let kind_ok = filter["kinds"].as_array().is_none_or(|k| k.contains(&event["kind"]));
+    let p_ok = filter["#p"].as_array().is_none_or(|keys| {
+        event["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t[0] == "p" && keys.contains(&t[1]))
+    });
+    kind_ok && p_ok
+}
+
+async fn relay_connection(state: Arc<RelayState>, url: String, stream: TcpStream) {
+    let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+        return;
+    };
+    let (mut sink, mut stream) = ws.split();
+    let mut events = state.events.subscribe();
+    let mut kill = state.kill.subscribe();
+    let mut subs: HashMap<String, Value> = HashMap::new();
+    let mut authed: HashSet<String> = HashSet::new();
+    let challenge = hex(&random::<16>());
+    if state.require_auth {
+        let _ = sink.send(text(json!(["AUTH", challenge]))).await;
+    }
+    loop {
+        let reply = tokio::select! {
+            m = stream.next() => {
+                let Some(Ok(m)) = m else { break };
+                let Message::Text(t) = m else { continue };
+                let m: Value = serde_json::from_str(t.as_str()).unwrap();
+                match m[0].as_str().unwrap() {
+                    "EVENT" => {
+                        let e = &m[1];
+                        if state.require_auth && !authed.contains(e["pubkey"].as_str().unwrap()) {
+                            vec![json!(["OK", e["id"], false, "auth-required: authenticate to publish"])]
+                        } else {
+                            state.log.lock().unwrap().push(e.clone());
+                            let _ = state.events.send(e.clone());
+                            vec![json!(["OK", e["id"], true, ""])]
+                        }
+                    }
+                    "REQ" => {
+                        let allowed = !state.require_auth
+                            || m[2]["#p"].as_array().is_some_and(|k| k.iter().all(|k| authed.contains(k.as_str().unwrap())));
+                        if allowed {
+                            subs.insert(m[1].as_str().unwrap().into(), m[2].clone());
+                            vec![json!(["EOSE", m[1]])]
+                        } else {
+                            vec![json!(["CLOSED", m[1], "auth-required: authenticate to subscribe"])]
+                        }
+                    }
+                    "CLOSE" => {
+                        subs.remove(m[1].as_str().unwrap());
+                        vec![]
+                    }
+                    "AUTH" => {
+                        let e = Event::from_json(m[1].to_string()).unwrap();
+                        let tag = |name: &str| e.tags.iter().find(|t| t.kind() == name).and_then(|t| t.content().map(str::to_string));
+                        let ok = e.verify().is_ok()
+                            && e.kind == Kind::Authentication
+                            && tag("challenge").as_deref() == Some(challenge.as_str())
+                            && tag("relay").is_some_and(|r| r.trim_end_matches('/') == url);
+                        if ok {
+                            authed.insert(e.pubkey.to_hex());
+                        }
+                        vec![json!(["OK", m[1]["id"], ok, ""])]
+                    }
+                    _ => vec![],
+                }
+            }
+            e = events.recv() => {
+                let Ok(e) = e else { break };
+                subs.iter().filter(|(_, f)| matches(f, &e)).map(|(id, _)| json!(["EVENT", id, e])).collect()
+            }
+            _ = kill.recv() => break,
+        };
+        for r in reply {
+            if sink.send(text(r)).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+async fn next_json<S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin>(
+    stream: &mut S,
+) -> Value {
+    match stream.next().await.unwrap().unwrap() {
+        Message::Text(t) => serde_json::from_str(t.as_str()).unwrap(),
+        m => panic!("unexpected {m:?}"),
+    }
+}
+
+fn text(v: Value) -> Message {
+    Message::Text(v.to_string().into())
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Client
+
+type Sink = SplitSink<WebSocketStream<MaybeTlsStream<TcpStream>>, Message>;
+
+/// The Client side of REMOTE, as far as the Provider tests need it.
+pub struct RemoteClient {
+    pub keys: Keys,
+    pub secret: [u8; 16],
+    pub name: String,
+    /// The relays the Client listens on.
+    pub relays: Vec<String>,
+    pub provider_key: Option<PublicKey>,
+    pub provider_relays: Vec<String>,
+    conns: HashMap<String, Sink>,
+    inbox: mpsc::UnboundedReceiver<Value>,
+    inbox_tx: mpsc::UnboundedSender<Value>,
+    seen: HashSet<String>,
+    parts: HashMap<String, BTreeMap<u64, Vec<u8>>>,
+    /// The number of events that carried the last message `recv` returned.
+    pub last_parts: usize,
+    next_id: u64,
+    /// `pwc.event` notifications received while waiting for a response.
+    pub events: Vec<Value>,
+    /// Whether the Client answers the NIP-42 challenge a relay sends when a connection opens.
+    auth: bool,
+}
+
+impl RemoteClient {
+    pub async fn new(relays: &[&Relay]) -> RemoteClient {
+        Self::build(relays, false).await
+    }
+
+    /// A Client for relays that require NIP-42 authentication.
+    pub async fn authenticating(relays: &[&Relay]) -> RemoteClient {
+        Self::build(relays, true).await
+    }
+
+    async fn build(relays: &[&Relay], auth: bool) -> RemoteClient {
+        let (inbox_tx, inbox) = mpsc::unbounded_channel();
+        let mut c = RemoteClient {
+            keys: Keys::generate(),
+            secret: random(),
+            name: "Remote test client".into(),
+            relays: relays.iter().map(|r| r.url.clone()).collect(),
+            provider_key: None,
+            provider_relays: Vec::new(),
+            conns: HashMap::new(),
+            inbox,
+            inbox_tx,
+            seen: HashSet::new(),
+            parts: HashMap::new(),
+            last_parts: 0,
+            next_id: 1,
+            events: Vec::new(),
+            auth,
+        };
+        c.reconnect().await;
+        c
+    }
+
+    /// Opens new connections to the Client's relays and subscribes on them; other connections are opened
+    /// again when next used.
+    pub async fn reconnect(&mut self) {
+        self.conns.clear();
+        for url in self.relays.clone() {
+            self.listen(&url).await;
+        }
+    }
+
+    /// Subscribes on `url` for events to the Client's key.
+    pub async fn listen(&mut self, url: &str) {
+        let filter = json!({"kinds": [KIND], "#p": [self.keys.public_key().to_hex()]});
+        self.send_to(url, json!(["REQ", "client", filter])).await;
+    }
+
+    async fn send_to(&mut self, url: &str, message: Value) {
+        if !self.conns.contains_key(url) {
+            let (ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+            let (mut sink, mut stream) = ws.split();
+            if self.auth {
+                let challenge = next_json(&mut stream).await;
+                assert_eq!(challenge[0], "AUTH");
+                let auth = ClientAuthentication::new(challenge[1].as_str().unwrap(), RelayUrl::parse(url).unwrap())
+                    .finalize(&self.keys)
+                    .unwrap();
+                sink.send(text(json!(["AUTH", auth]))).await.unwrap();
+                let ok = next_json(&mut stream).await;
+                assert_eq!((&ok[0], &ok[2]), (&json!("OK"), &json!(true)), "{ok}");
+            }
+            let inbox = self.inbox_tx.clone();
+            tokio::spawn(async move {
+                while let Some(Ok(m)) = stream.next().await {
+                    let Message::Text(t) = m else { continue };
+                    let m: Value = serde_json::from_str(t.as_str()).unwrap();
+                    if m[0] == "EVENT" && inbox.send(m[2].clone()).is_err() {
+                        return;
+                    }
+                }
+            });
+            self.conns.insert(url.to_string(), sink);
+        }
+        let _ = self.conns.get_mut(url).unwrap().send(text(message)).await;
+    }
+
+    pub fn uri(&self) -> String {
+        let encode = |s: &str| {
+            s.bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+                    _ => format!("%{b:02X}"),
+                })
+                .collect::<String>()
+        };
+        let relays: String = self.relays.iter().map(|r| format!("&relay={}", encode(r))).collect();
+        format!(
+            "pwc-remote://{}?v=1&secret={}{relays}&name={}",
+            self.keys.public_key().to_hex(),
+            hex(&self.secret),
+            encode(&self.name)
+        )
+    }
+
+    /// The SAS of REMOTE §4.4 for this pairing.
+    pub fn sas(&self) -> String {
+        pwc_provider::remote::sas(
+            self.keys.public_key().as_bytes(),
+            self.provider_key.expect("paired").as_bytes(),
+            &self.secret,
+        )
+    }
+
+    /// An event of this profile from `keys` to `recipient` with `plaintext`, created at `created_at`.
+    pub fn event_from(keys: &Keys, recipient: &PublicKey, plaintext: &str, created_at: u64) -> Event {
+        let content = nip44::encrypt(keys.secret_key(), recipient, plaintext, nip44::Version::V2).unwrap();
+        EventBuilder::new(Kind::Custom(KIND), content)
+            .tag(Tag::public_key(*recipient))
+            .custom_created_at(Timestamp::from(created_at))
+            .finalize(keys)
+            .unwrap()
+    }
+
+    /// An event from the Client to the Provider.
+    pub fn event(&self, plaintext: &str) -> Event {
+        Self::event_from(&self.keys, &self.provider_key.expect("paired"), plaintext, now())
+    }
+
+    /// Publishes an event, given as JSON, to every relay of the Provider.
+    pub async fn publish(&mut self, event: &Value) {
+        for url in self.provider_relays.clone() {
+            self.send_to(&url, json!(["EVENT", event])).await;
+        }
+    }
+
+    /// Sends a whole message, split under REMOTE §5.6 when it is large.
+    pub async fn send_plain(&mut self, plaintext: &str) {
+        let parts = self.split(plaintext);
+        for p in parts {
+            let e = self.event(&p);
+            self.publish(&serde_json::to_value(&e).unwrap()).await;
+        }
+    }
+
+    /// The plaintexts that carry `plaintext`: itself, or its parts.
+    pub fn split(&self, plaintext: &str) -> Vec<String> {
+        let bytes = plaintext.as_bytes();
+        if bytes.len() <= 8192 {
+            return vec![plaintext.to_string()];
+        }
+        let message_id = hex(&random::<16>());
+        let slices: Vec<&[u8]> = bytes.chunks(6000).collect();
+        slices
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let data = base64::engine::general_purpose::STANDARD.encode(s);
+                json!({"pwc_part": {"message_id": message_id, "index": i, "count": slices.len(), "data": data}})
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// The next event addressed to the Client that it has not seen yet, or `None` after `wait`.
+    async fn next_raw(&mut self, wait: Duration) -> Option<Event> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let v = tokio::time::timeout_at(deadline, self.inbox.recv()).await.ok()??;
+            if self.seen.insert(v["id"].as_str().unwrap().to_string()) {
+                super::schema::remote("NostrEvent", &v).unwrap();
+                let e = Event::from_json(v.to_string()).unwrap();
+                e.verify().expect("the Provider's events verify");
+                return Some(e);
+            }
+        }
+    }
+
+    /// The next whole message within `wait`, checked against the schema. Before pairing, the author of the
+    /// first event is taken as the Provider.
+    pub async fn recv_within(&mut self, wait: Duration) -> Option<Value> {
+        let deadline = tokio::time::Instant::now() + wait;
+        let mut count = 0;
+        loop {
+            let e = self
+                .next_raw(deadline.saturating_duration_since(tokio::time::Instant::now()))
+                .await?;
+            if let Some(p) = self.provider_key {
+                assert_eq!(e.pubkey, p, "an event from another key");
+            }
+            let plain = nip44::decrypt(self.keys.secret_key(), &e.pubkey, &e.content).expect("decrypts");
+            let v: Value = serde_json::from_str(&plain).unwrap();
+            count += 1;
+            let whole = match v.get("pwc_part") {
+                None => {
+                    assert!(plain.len() <= 8192, "a message of {} bytes was not split", plain.len());
+                    v
+                }
+                Some(p) => {
+                    super::schema::remote("RemotePart", &v).unwrap();
+                    let data = base64::engine::general_purpose::STANDARD
+                        .decode(p["data"].as_str().unwrap())
+                        .unwrap();
+                    assert!(data.len() <= 6000);
+                    let id = p["message_id"].as_str().unwrap().to_string();
+                    let got = self.parts.entry(id.clone()).or_default();
+                    got.insert(p["index"].as_u64().unwrap(), data);
+                    if got.len() as u64 != p["count"].as_u64().unwrap() {
+                        continue;
+                    }
+                    let bytes: Vec<u8> = self.parts.remove(&id).unwrap().into_values().flatten().collect();
+                    assert!(bytes.len() > 8192, "a message of {} bytes was split", bytes.len());
+                    serde_json::from_slice(&bytes).unwrap()
+                }
+            };
+            check_plaintext(&whole);
+            self.last_parts = count;
+            return Some(whole);
+        }
+    }
+
+    pub async fn recv(&mut self) -> Value {
+        self.recv_within(WAIT).await.expect("a message in time")
+    }
+
+    /// Fails if a message arrives within a short time.
+    pub async fn no_message(&mut self) {
+        let got = self.recv_within(Duration::from_millis(300)).await;
+        assert!(got.is_none(), "unexpected message {}", got.unwrap());
+    }
+
+    /// Waits for `remote.paired`, pins the Provider's key and relays, and returns the parameters.
+    pub async fn paired(&mut self) -> Value {
+        self.paired_within(WAIT).await
+    }
+
+    /// `paired`, for a User who takes up to `wait` to answer the pairing prompt.
+    pub async fn paired_within(&mut self, wait: Duration) -> Value {
+        let e = self.next_raw(wait).await.expect("remote.paired in time");
+        let plain = nip44::decrypt(self.keys.secret_key(), &e.pubkey, &e.content).unwrap();
+        let v: Value = serde_json::from_str(&plain).unwrap();
+        check_plaintext(&v);
+        assert_eq!(v["method"], "remote.paired", "{v}");
+        let p = v["params"].clone();
+        assert_eq!(p["secret"], json!(hex(&self.secret)));
+        self.provider_key = Some(e.pubkey);
+        self.provider_relays = p["relays"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r.as_str().unwrap().to_string())
+            .collect();
+        p
+    }
+
+    pub async fn send_request(&mut self, method: &str, params: Value) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send_plain(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string())
+            .await;
+        id
+    }
+
+    /// Waits for the response with `id`, keeping event notifications in `events`.
+    pub async fn response(&mut self, id: &Value) -> Value {
+        loop {
+            let v = self.recv().await;
+            if v["method"] == "pwc.event" {
+                self.events.push(v["params"].clone());
+                continue;
+            }
+            assert_eq!(&v["id"], id, "unexpected message {v}");
+            return v;
+        }
+    }
+
+    /// Sends a request and returns the response message.
+    pub async fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send_request(method, params).await;
+        let v = self.response(&json!(id)).await;
+        if let Some(r) = v.get("result") {
+            if method.starts_with("remote.") {
+                super::schema::remote(&format!("{method}.result"), r).unwrap();
+            } else if super::schema::core_defines(&format!("{method}.result")) {
+                super::schema::core(&format!("{method}.result"), r).unwrap();
+            }
+        }
+        v
+    }
+
+    pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, Value> {
+        let v = self.call(method, params).await;
+        match v.get("result") {
+            Some(r) => Ok(r.clone()),
+            None => Err(v["error"]["data"].clone()),
+        }
+    }
+
+    pub async fn ok(&mut self, method: &str, params: Value) -> Value {
+        match self.request(method, params).await {
+            Ok(r) => r,
+            Err(e) => panic!("{method} failed: {e}"),
+        }
+    }
+
+    /// Sends a request that must fail; returns its error code.
+    pub async fn fails(&mut self, method: &str, params: Value) -> String {
+        match self.request(method, params).await {
+            Ok(r) => panic!("{method} unexpectedly succeeded: {r}"),
+            Err(e) => e["code"].as_str().unwrap().to_string(),
+        }
+    }
+
+    /// The next event notification, from those already received or the next messages.
+    pub async fn next_event(&mut self) -> Value {
+        if !self.events.is_empty() {
+            return self.events.remove(0);
+        }
+        loop {
+            let v = self.recv().await;
+            if v["method"] == "pwc.event" {
+                return v["params"].clone();
+            }
+        }
+    }
+
+    /// Polls `operation.get` until the Operation is terminal.
+    pub async fn wait(&mut self, op_id: &str) -> Value {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let op = self.ok("operation.get", json!({"operation_id": op_id})).await;
+            let s = op["state"].as_str().unwrap();
+            if ["completed", "rejected", "expired", "canceled", "failed"].contains(&s) {
+                return op;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "Operation {op_id} still {s}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// Validates a whole message of the Provider. The relays of the tests are `ws:` URLs to the loopback
+/// address, which the schema does not allow, so they are checked as `wss:` URLs.
+fn check_plaintext(v: &Value) {
+    let mut checked = v.clone();
+    if let Some(relays) = checked.pointer_mut("/params/relays").and_then(Value::as_array_mut) {
+        for r in relays {
+            *r = json!(r.as_str().unwrap().replacen("ws://", "wss://", 1));
+        }
+    }
+    super::schema::remote("Plaintext", &checked).unwrap();
+    if v["method"] == "pwc.event" {
+        super::schema::core("PwcEvent", &v["params"]).unwrap();
+    }
+}

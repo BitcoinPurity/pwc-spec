@@ -1,0 +1,208 @@
+//! One WebSocket connection to a Nostr relay (NIP-01), kept open for one pairing: it publishes the pairing's
+//! events and, on the Provider's own relays, subscribes for events to the pairing's transport key.
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use nostr::event::{Event, FinalizeEvent};
+use nostr::key::Keys;
+use nostr::nips::nip42::ClientAuthentication;
+use nostr::types::RelayUrl;
+use serde_json::{json, Value};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, Notify};
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error, Message};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
+
+use super::KIND;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const MAX_RETRY: Duration = Duration::from_secs(60);
+const PING_INTERVAL: Duration = Duration::from_secs(30);
+const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Larger than any event of this profile: NIP-44 carries at most 65,535 bytes of plaintext.
+const MAX_RELAY_MESSAGE_BYTES: usize = 262_144;
+/// Events kept to send again when the relay asks for authentication first (NIP-42).
+const KEPT_EVENTS: usize = 32;
+/// Events that wait for a connection.
+const QUEUE: usize = 256;
+
+/// An event to publish.
+pub(super) struct Publish {
+    pub id: String,
+    /// The `["EVENT", …]` message.
+    pub text: String,
+    /// Notified once the message was written to the relay.
+    pub written: Option<Arc<Notify>>,
+}
+
+fn tls() -> Arc<rustls::ClientConfig> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("the ring provider supports the default TLS versions")
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Arc::new(config)
+        })
+        .clone()
+}
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn connect(url: &str) -> Result<Socket, Error> {
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_RELAY_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_RELAY_MESSAGE_BYTES));
+    let connector = Connector::Rustls(tls());
+    let (socket, _) =
+        tokio_tungstenite::connect_async_tls_with_config(url, Some(config), false, Some(connector)).await?;
+    Ok(socket)
+}
+
+fn text(v: Value) -> Message {
+    Message::Text(v.to_string().into())
+}
+
+/// Why a connection ended.
+enum End {
+    /// The pairing no longer uses this relay.
+    Released,
+    Lost,
+}
+
+/// Keeps a connection to `url` until `publish` is closed and empty. Events to `keys` that the relay delivers go
+/// to `inbound` unverified.
+pub(super) async fn run(
+    url: String,
+    keys: Keys,
+    subscribe: bool,
+    mut publish: mpsc::Receiver<Publish>,
+    inbound: mpsc::Sender<Event>,
+) {
+    let mut retry = FIRST_RETRY;
+    loop {
+        if let Ok(Ok(socket)) = tokio::time::timeout(CONNECT_TIMEOUT, connect(&url)).await {
+            retry = FIRST_RETRY;
+            if let End::Released = session(socket, &url, &keys, subscribe, &mut publish, &inbound).await {
+                return;
+            }
+        }
+        if publish.is_closed() {
+            return;
+        }
+        tokio::time::sleep(retry).await;
+        retry = (retry * 2).min(MAX_RETRY);
+    }
+}
+
+async fn session(
+    socket: Socket,
+    url: &str,
+    keys: &Keys,
+    subscribe: bool,
+    publish: &mut mpsc::Receiver<Publish>,
+    inbound: &mpsc::Sender<Event>,
+) -> End {
+    let (mut sink, mut stream) = socket.split();
+    let filter = json!({"kinds": [KIND], "#p": [keys.public_key().to_hex()]});
+    let request = || text(json!(["REQ", "pwc", filter]));
+    if subscribe && sink.send(request()).await.is_err() {
+        return End::Lost;
+    }
+    let mut authenticated = false;
+    let mut kept: VecDeque<(String, String)> = VecDeque::new();
+    // Events the relay refused before it was answered, and events already sent a second time.
+    let mut refused: Vec<String> = Vec::new();
+    let mut repeated: HashSet<String> = HashSet::new();
+    let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    let mut heard = Instant::now();
+    loop {
+        let again: Vec<String> = tokio::select! {
+            p = publish.recv() => {
+                let Some(p) = p else {
+                    let _ = sink.close().await;
+                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, async { while stream.next().await.is_some() {} }).await;
+                    return End::Released;
+                };
+                if sink.send(Message::Text(p.text.clone().into())).await.is_err() {
+                    return End::Lost;
+                }
+                if let Some(w) = p.written {
+                    w.notify_one();
+                }
+                if kept.len() == KEPT_EVENTS {
+                    kept.pop_front();
+                }
+                kept.push_back((p.id, p.text));
+                continue;
+            }
+            m = stream.next() => {
+                let Some(Ok(m)) = m else { return End::Lost };
+                heard = Instant::now();
+                let Message::Text(t) = m else { continue };
+                let Ok(Value::Array(m)) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                match (m.first().and_then(Value::as_str), m.as_slice()) {
+                    (Some("EVENT"), [_, _, event]) => {
+                        if let Ok(event) = serde_json::from_value::<Event>(event.clone()) {
+                            let _ = inbound.try_send(event);
+                        }
+                        continue;
+                    }
+                    (Some("AUTH"), [_, Value::String(challenge)]) => {
+                        let Ok(relay) = RelayUrl::parse(url) else { continue };
+                        let Ok(auth) = ClientAuthentication::new(challenge.as_str(), relay).finalize(keys) else { continue };
+                        if sink.send(text(json!(["AUTH", auth]))).await.is_err()
+                            || (subscribe && sink.send(request()).await.is_err())
+                        {
+                            return End::Lost;
+                        }
+                        authenticated = true;
+                        std::mem::take(&mut refused)
+                    }
+                    (Some("OK"), [_, Value::String(id), Value::Bool(false), Value::String(reason)])
+                        if reason.starts_with("auth-required") =>
+                    {
+                        if authenticated {
+                            vec![id.clone()]
+                        } else {
+                            refused.push(id.clone());
+                            continue;
+                        }
+                    }
+                    _ => continue,
+                }
+            }
+            _ = ping.tick() => {
+                if heard.elapsed() >= SILENCE_LIMIT || sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    return End::Lost;
+                }
+                continue;
+            }
+        };
+        for id in again {
+            let Some((_, text)) = kept.iter().find(|(k, _)| *k == id) else {
+                continue;
+            };
+            if repeated.insert(id) && sink.send(Message::Text(text.clone().into())).await.is_err() {
+                return End::Lost;
+            }
+        }
+    }
+}
+
+/// The channel of a relay task.
+pub(super) fn channel() -> (mpsc::Sender<Publish>, mpsc::Receiver<Publish>) {
+    mpsc::channel(QUEUE)
+}

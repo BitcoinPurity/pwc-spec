@@ -84,7 +84,7 @@ async fn start() -> Wallet {
                 // The User takes a moment, so that an Operation is seen waiting before it ends.
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 match prompt {
-                    Prompt::Pairing { reply, .. } => {
+                    Prompt::Pairing { reply, .. } | Prompt::RemotePairing { reply, .. } => {
                         let _ = reply.send(true);
                     }
                     Prompt::Permissions { request, reply } => {

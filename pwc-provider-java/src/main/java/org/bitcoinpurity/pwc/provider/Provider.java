@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * A PWC Provider: Core v0.2.1 semantics, state and approval flow, implemented by the Rust library. Serve it
- * with {@link LocalServer}.
+ * with {@link LocalServer}, {@link RemoteServer} or both.
  */
 public final class Provider implements AutoCloseable {
     private final NativeHandle handle;
@@ -84,7 +84,10 @@ public final class Provider implements AutoCloseable {
         }
     }
 
-    /** Unpairs a Client from the wallet's own interface; same effect as {@code local.unpair} (LOCAL §5.7). */
+    /**
+     * Unpairs a Client from the wallet's own interface; same effect as {@code local.unpair} (LOCAL §5.7) or
+     * {@code remote.unpair} (REMOTE §6).
+     */
     public void unpairClient(String clientId) {
         try {
             Native.providerUnpairClient(handle(), clientId);

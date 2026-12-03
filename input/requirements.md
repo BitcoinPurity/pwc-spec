@@ -1,4 +1,4 @@
-# Requirements: PWC LOCAL Provider (Rust) and Java Provider SDK
+# Requirements: PWC Provider (Rust) and Java Provider SDK
 
 This file is the single entry point for requirements. When a requirement changes, update this file first, then bring `docs/requirements/product-spec.md`, `docs/architecture.md`, `docs/api-contract.md` and `docs/tasks/` in line.
 
@@ -29,7 +29,7 @@ The specifications define no HTTP interface. The LOCAL transport forbids any TCP
 ## 3. Out of scope
 
 - Delegated principals (LOCAL §5.8): `local.openDelegate`, `local.delegated` and `local.closeDelegate` return `UNSUPPORTED_OPERATION`, and `local.hello` reports `delegation: false`.
-- The REMOTE, BROWSER and MOBILE transports. (Windows named pipes were out of scope here and are added in section 6.)
+- The BROWSER and MOBILE transports. (Windows named pipes and the REMOTE transport were out of scope here; they are added in sections 6 and 9.)
 - The `awaiting_unlock` state: Operation-returning methods on a locked wallet fail with `WALLET_LOCKED`.
 - Request quotas (Core §8 check 2, a MAY).
 - Taproot, multisignature accounts, hardware signers.
@@ -182,6 +182,60 @@ The Provider called the wallet backend while holding the one lock that guards al
 - A backend panic during a request gives `INTERNAL_ERROR`, and the next request is answered.
 - A Java test calls `Provider.notify` from inside a Java backend method and the request completes.
 - The checks of sections 6.4 and 7.3 still pass.
+
+## 9. REMOTE transport and Java Provider SDK 0.3.0
+
+Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remote-v0.1.0-EN.md`) next to LOCAL. Where this section and sections 1 to 8 differ, this section applies.
+
+### 9.1 Goal
+
+- The Rust library serves a Provider to Clients on other devices through Nostr relays: pairing from a `pwc-remote:` URI with a SAS prompt, encrypted and signed events, replay protection, splitting of large messages, the `remote.*` methods, and `pwc.event` delivery.
+- A relay that asks for NIP-42 authentication is answered.
+- The demo binary and the Java SDK offer the same.
+- LOCAL keeps working unchanged, and both transports can serve one Provider at the same time.
+
+### 9.2 Decisions
+
+| Item | Decision |
+|---|---|
+| Location | `pwc-provider/src/remote.rs` and `src/remote/` |
+| Nostr | The `nostr` crate 0.45 for events, Schnorr signatures and NIP-44 version 2. No encryption code of our own |
+| Relay connections | `tokio-tungstenite` 0.30 over rustls with the `ring` provider and the `webpki-roots` certificates |
+| Host interface | `remote::start(provider, provider_id, relays)` returns a `Remote`; `Remote::pair(uri)` pairs from a scanned URI and returns the `PairedClient`; dropping the `Remote` stops the transport |
+| Provider relays | Given to `start` and announced in `remote.paired`. A pairing keeps listening on the relays it announced, also after a restart with other relays |
+| Relay URLs | `wss:` only, except `ws:` to a loopback host, for tests and local development. At most 8 relays in a list |
+| Connections | One WebSocket per pairing and relay, so a relay cannot link two pairings through one subscription. Reconnection after 1 second, doubling to at most 60; a ping every 30 seconds, and a new connection after 90 seconds of silence |
+| Pairing prompt | A fifth prompt kind, `RemotePairing`, with the claimed name, the Client's relays, the SAS and the Client's transport key. It waits `pairing_timeout` |
+| Refusal | `remote.pairingRejected` is sent once, without waiting for it |
+| `remote.paired` | The pairing exists once this message was written to one of the Client's relays. If none takes it within 10 seconds, `pair` fails and nothing is kept |
+| Session | One per pairing, with the `session_id` of `remote.paired`. It is open while the transport runs |
+| Requests | Requests of one pairing run concurrently, at most 16 at a time; one more gets `RATE_LIMITED` |
+| `max_message_bytes` | 1048576. The parts a pairing holds for unfinished messages never exceed it together |
+| Events | A `pwc.event` that does not fit a pairing's output buffer is dropped; the pairing stays |
+| State | The snapshot also holds each pairing's transport private key, the Client's key and relays, the Provider's relays and the `session_id`. Its version stays 1, and older snapshots load |
+| Paired Clients | `PairedClient` and the `Requester` of a prompt carry the Client's transport key and relays for a REMOTE pairing. `unpair_client` removes a pairing with the effect of `remote.unpair` |
+| NIP-42 | An `AUTH` challenge is answered with the pairing's transport key; the subscription and the events the relay refused for lack of authentication are then sent again, once |
+| Demo binary | `--relay URL`, repeatable, starts REMOTE. A line on standard input that starts with `pwc-remote://` is a pairing URI |
+| Java SDK | `RemoteServer` (`start`, `pair`, `close`), `RemotePairingPrompt`, `RemoteException`, and `remote` in `PairedClient` and `Requester`. Version 0.3.0, published on a tag `pwc-provider-java-v0.3.0` |
+| Tests | A relay and a REMOTE Client inside the tests (`pwc-provider/tests/common/remote.rs`). The example program `remote_peer` runs them for the Java tests |
+| Method | Test first |
+
+### 9.3 Out of scope
+
+- The Client side of REMOTE (`pwc-client`), and the tests R-01, R-02, R-04, R-13, R-16 and R-17, which are Client tests.
+- `remote.relaysChanged`: a host cannot change the relays of an existing pairing.
+- Ending pairings that were unused for some time, and `session.expired`.
+- `wake_url`, the `return` parameter and everything else of MOBILE.
+- A REMOTE conformance runner in `pwc-testkit/`.
+
+### 9.4 Acceptance
+
+- `cargo test` in `pwc-provider/` covers R-03, R-05 to R-12, R-14, R-15 and R-18 against the relay of the tests, and: pairing and its refusal, the three `remote.*` methods, a relay that requires NIP-42, a relay connection that is lost and made again, a snapshot that is saved and loaded, and LOCAL and REMOTE serving one Provider together.
+- Every message the Provider sends validates against `pwc-schema/pwc-transport-remote-0.1.0.schema.json`.
+- The demo binary with `--relay` pairs from a URI on its standard input and answers the Client.
+- `./gradlew build` in `pwc-provider-java/` passes; its tests pair a Java Provider with `remote_peer`, compare the SAS, answer requests, are unpaired by the Client, and refuse a pairing.
+- The process still has no TCP or UDP listener.
+- The checks of sections 4, 6.4, 7.3 and 8.3 still pass.
 
 # PWC LOCAL Client (Rust)
 

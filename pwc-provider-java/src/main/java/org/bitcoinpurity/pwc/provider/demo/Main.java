@@ -5,9 +5,12 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.bitcoinpurity.pwc.provider.Config;
@@ -16,6 +19,7 @@ import org.bitcoinpurity.pwc.provider.GrantChoice;
 import org.bitcoinpurity.pwc.provider.LocalServer;
 import org.bitcoinpurity.pwc.provider.MemoryBackend;
 import org.bitcoinpurity.pwc.provider.MessageSignPrompt;
+import org.bitcoinpurity.pwc.provider.PairedClient;
 import org.bitcoinpurity.pwc.provider.PairingPrompt;
 import org.bitcoinpurity.pwc.provider.PermissionPrompt;
 import org.bitcoinpurity.pwc.provider.PermissionRequest;
@@ -23,20 +27,28 @@ import org.bitcoinpurity.pwc.provider.Prompt;
 import org.bitcoinpurity.pwc.provider.PromptHandler;
 import org.bitcoinpurity.pwc.provider.Provider;
 import org.bitcoinpurity.pwc.provider.PsbtSignPrompt;
+import org.bitcoinpurity.pwc.provider.RemoteException;
+import org.bitcoinpurity.pwc.provider.RemotePairingPrompt;
+import org.bitcoinpurity.pwc.provider.RemoteServer;
 import org.bitcoinpurity.pwc.provider.WalletBackend;
 import org.bitcoinpurity.pwc.provider.WalletInfo;
 
 /**
- * Demo PWC LOCAL Provider backed by the in-memory wallet.
+ * Demo PWC Provider backed by the in-memory wallet, on LOCAL and, with {@code --relay}, on REMOTE.
  *
- * <p>Usage: {@code Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N]}; {@code --dir} is for macOS and
- * Linux, Windows endpoints being named pipes.
+ * <p>Usage: {@code Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...}; {@code --dir}
+ * is for macOS and Linux, Windows endpoints being named pipes. A line on standard input that starts with
+ * {@code pwc-remote://} is the pairing URI of a Client on another device.
  */
 public final class Main {
+    /** Put in the answers when standard input ends. */
+    private static final String END = new String();
+
     private Main() {}
 
     private static void usage() {
-        System.err.println("usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N]");
+        System.err.println(
+                "usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...");
         System.exit(2);
     }
 
@@ -64,6 +76,7 @@ public final class Main {
         }
         switch (prompt) {
             case PairingPrompt p -> p.approve();
+            case RemotePairingPrompt p -> p.approve();
             case PermissionPrompt p -> p.grant(asRequested(backend, p.request()));
             case PsbtSignPrompt p -> p.approve();
             case MessageSignPrompt p -> p.approve();
@@ -82,22 +95,55 @@ public final class Main {
         };
     }
 
-    static PromptHandler ask(WalletBackend backend) {
-        BufferedReader stdin = new BufferedReader(new InputStreamReader(System.in, Charset.defaultCharset()));
+    static PromptHandler ask(WalletBackend backend, BlockingQueue<String> answers) {
         return prompt -> {
             System.err.println("\n" + prompt + "\nApprove? [y/N] ");
             String line;
             try {
-                line = stdin.readLine();
-            } catch (IOException e) {
-                line = null;
+                line = answers.take();
+            } catch (InterruptedException e) {
+                line = END;
             }
-            answer(backend, prompt, line != null && line.trim().equalsIgnoreCase("y"));
+            if (line == END) {
+                // Standard input ended: this prompt and every later one is refused.
+                answers.add(END);
+            }
+            answer(backend, prompt, line.equalsIgnoreCase("y"));
         };
+    }
+
+    /** Reads standard input: a pairing URI starts a REMOTE pairing, any other line answers a prompt. */
+    private static void readInput(RemoteServer remote, BlockingQueue<String> answers) {
+        BufferedReader stdin = new BufferedReader(new InputStreamReader(System.in, Charset.defaultCharset()));
+        try {
+            for (String read = stdin.readLine(); read != null; read = stdin.readLine()) {
+                String line = read.trim();
+                if (!line.startsWith("pwc-remote://")) {
+                    answers.add(line);
+                } else if (remote == null) {
+                    System.err.println("pwc-provider: pass --relay URL to pair with a Client on another device");
+                } else {
+                    // On its own thread: the pairing waits for the answer to its prompt, which is read here.
+                    Thread.ofPlatform().daemon().start(() -> {
+                        try {
+                            PairedClient c = remote.pair(line);
+                            System.err.println(
+                                    "pwc-provider: paired with \"" + c.claimedName() + "\" as " + c.clientId());
+                        } catch (RemoteException e) {
+                            System.err.println("pwc-provider: " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        } catch (IOException e) {
+            // As the end of the input.
+        }
+        answers.add(END);
     }
 
     public static void main(String[] args) throws InterruptedException {
         Path dir = null;
+        List<String> relays = new ArrayList<>();
         boolean auto = false;
         long delay = 300;
         for (int i = 0; i < args.length; i += 2) {
@@ -107,6 +153,7 @@ public final class Main {
             String value = args[i + 1];
             switch (args[i]) {
                 case "--dir" -> dir = Path.of(value);
+                case "--relay" -> relays.add(value);
                 case "--approve" -> {
                     switch (value) {
                         case "ask" -> auto = false;
@@ -125,7 +172,8 @@ public final class Main {
             }
         }
         MemoryBackend backend = MemoryBackend.demo();
-        PromptHandler prompts = auto ? approveAutomatically(backend, delay) : ask(backend);
+        BlockingQueue<String> answers = new LinkedBlockingQueue<>();
+        PromptHandler prompts = auto ? approveAutomatically(backend, delay) : ask(backend, answers);
         Provider provider = Provider.create(backend, Config.defaults(), prompts);
         LocalServer server;
         try {
@@ -138,6 +186,19 @@ public final class Main {
             return;
         }
         System.err.println("pwc-provider listening on " + server.path());
+        RemoteServer remote = null;
+        if (!relays.isEmpty()) {
+            try {
+                remote = RemoteServer.start(provider, relays);
+            } catch (RemoteException e) {
+                System.err.println("pwc-provider: " + e.getMessage());
+                System.exit(1);
+                return;
+            }
+            System.err.println("pwc-provider pairs through " + String.join(", ", relays));
+        }
+        RemoteServer pairing = remote;
+        Thread.ofPlatform().daemon().start(() -> readInput(pairing, answers));
         if (auto) {
             System.err.println(
                     "WARNING: --approve auto approves every pairing and request without asking. Test use only.");
