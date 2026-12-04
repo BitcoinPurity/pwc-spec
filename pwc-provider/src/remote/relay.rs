@@ -2,12 +2,13 @@
 //! events and, on the Provider's own relays, subscribes for events to the pairing's transport key.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use nostr::event::{Event, FinalizeEvent};
-use nostr::key::Keys;
+use nostr::event::{Event, EventBuilder, FinalizeEvent, Kind, Tag};
+use nostr::key::{Keys, PublicKey};
 use nostr::nips::nip42::ClientAuthentication;
 use nostr::types::RelayUrl;
 use serde_json::{json, Value};
@@ -35,6 +36,9 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_PAUSE: Duration = Duration::from_secs(30);
 /// How often an event that the relay refused as rate-limited is sent again.
 const RESENDS: u32 = 2;
+/// An event sent later than this after it was signed is signed again: relays refuse ephemeral events that
+/// are old, relay.damus.io those of about a minute.
+const STALE: Duration = Duration::from_secs(30);
 /// Larger than any event of this profile: NIP-44 carries at most 65,535 bytes of plaintext.
 const MAX_RELAY_MESSAGE_BYTES: usize = 262_144;
 /// The last events sent, kept until the relay answers them and to send again when it asks for authentication
@@ -45,23 +49,52 @@ const QUEUE: usize = 256;
 
 /// An event to publish.
 pub(super) struct Publish {
-    pub id: String,
-    /// The `["EVENT", …]` message.
-    pub text: String,
+    /// The NIP-44 payload and the key it is for, from which the event is signed.
+    pub content: String,
+    pub recipient: PublicKey,
+    pub signed: Signed,
+    /// Set once a relay of the pairing accepted the event.
+    pub taken: Arc<AtomicBool>,
     /// Notified once the relay accepted the event (`OK` true).
     pub accepted: Option<Arc<Notify>>,
 }
 
-/// An event sent on a connection.
+/// An event as it is sent.
+#[derive(Clone)]
+pub(super) struct Signed {
+    id: String,
+    /// The `["EVENT", …]` message.
+    text: String,
+    at: Instant,
+}
+
+/// Signs an event of this profile with the current time.
+pub(super) fn sign(keys: &Keys, recipient: PublicKey, content: &str) -> Signed {
+    let event = EventBuilder::new(Kind::Custom(KIND), content)
+        .tag(Tag::public_key(recipient))
+        .finalize(keys)
+        .expect("the transport key signs");
+    Signed {
+        id: event.id.to_hex(),
+        text: json!(["EVENT", event]).to_string(),
+        at: Instant::now(),
+    }
+}
+
+/// An event of a connection.
 struct Sent {
     id: String,
     text: String,
+    at: Instant,
+    content: String,
+    recipient: PublicKey,
+    taken: Arc<AtomicBool>,
     accepted: Option<Arc<Notify>>,
     /// Whether the relay accepted or refused it; a request to authenticate first is not an answer.
     answered: bool,
-    /// How often the relay refused it as rate-limited, and whether it waits to be sent again.
+    /// How often the relay refused it as rate-limited, and whether it waits to be sent.
     refusals: u32,
-    limited: bool,
+    waiting: bool,
 }
 
 fn tls() -> Arc<rustls::ClientConfig> {
@@ -165,13 +198,23 @@ async fn session(
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, async { while stream.next().await.is_some() {} }).await;
             return End::Released;
         }
-        // After a pause the events the relay refused as rate-limited go out first.
+        // The oldest event that waits: after a pause those the relay refused as rate-limited go out first.
         if paused.is_none() && awaited.is_none() {
-            if let Some(sent) = kept.iter_mut().find(|s| s.limited) {
+            if let Some(sent) = kept.iter_mut().find(|s| s.waiting) {
+                sent.waiting = false;
+                if sent.at.elapsed() > STALE {
+                    // Signed again it has another id, and a Client that has it from another relay would
+                    // take it for a new one.
+                    if sent.taken.load(Ordering::Relaxed) {
+                        sent.answered = true;
+                        continue;
+                    }
+                    let signed = sign(keys, sent.recipient, &sent.content);
+                    (sent.id, sent.text, sent.at) = (signed.id, signed.text, signed.at);
+                }
                 if sink.send(Message::Text(sent.text.clone().into())).await.is_err() {
                     return End::Lost;
                 }
-                sent.limited = false;
                 awaited = Some((sent.id.clone(), Instant::now() + ANSWER_TIMEOUT));
             }
         }
@@ -183,20 +226,20 @@ async fn session(
                     released = Some(Instant::now() + ANSWER_TIMEOUT);
                     continue;
                 };
-                if sink.send(Message::Text(p.text.clone().into())).await.is_err() {
-                    return End::Lost;
-                }
-                awaited = Some((p.id.clone(), Instant::now() + ANSWER_TIMEOUT));
                 if kept.len() == KEPT_EVENTS {
                     kept.remove(kept.iter().position(|s| s.answered).unwrap_or(0));
                 }
                 kept.push_back(Sent {
-                    id: p.id,
-                    text: p.text,
+                    id: p.signed.id,
+                    text: p.signed.text,
+                    at: p.signed.at,
+                    content: p.content,
+                    recipient: p.recipient,
+                    taken: p.taken,
                     accepted: p.accepted,
                     answered: false,
                     refusals: 0,
-                    limited: false,
+                    waiting: true,
                 });
                 continue;
             }
@@ -256,7 +299,7 @@ async fn session(
                         for sent in kept.iter_mut().filter(|s| s.id == *id) {
                             paused = paused.max(Some(Instant::now() + FIRST_PAUSE * 2u32.pow(sent.refusals)));
                             sent.refusals += 1;
-                            sent.limited = true;
+                            sent.waiting = true;
                         }
                         continue;
                     }
@@ -264,6 +307,9 @@ async fn session(
                         awaited.take_if(|a| a.0 == *id);
                         if let Some(sent) = kept.iter_mut().find(|s| s.id == *id) {
                             sent.answered = true;
+                            if *accepted {
+                                sent.taken.store(true, Ordering::Relaxed);
+                            }
                             if let Some(waiting) = sent.accepted.take().filter(|_| *accepted) {
                                 waiting.notify_one();
                             }

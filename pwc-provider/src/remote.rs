@@ -4,11 +4,12 @@ mod relay;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bitcoin::hashes::{sha256, Hash, HashEngine};
-use nostr::event::{Event, EventBuilder, EventId, FinalizeEvent, Kind, Tag};
+use nostr::event::{Event, EventId, Kind};
 use nostr::key::{Keys, PublicKey, SecretKey};
 use nostr::nips::nip44;
 use nostr::types::{RelayUrl, Timestamp};
@@ -359,16 +360,16 @@ impl Links {
         for (i, part) in parts.iter().enumerate() {
             let content = nip44::encrypt(self.keys.secret_key(), &self.client_key, part, nip44::Version::V2)
                 .expect("a plaintext of this profile fits NIP-44");
-            let event = EventBuilder::new(Kind::Custom(KIND), content)
-                .tag(Tag::public_key(self.client_key))
-                .finalize(&self.keys)
-                .expect("the transport key signs");
-            let text = json!(["EVENT", event]).to_string();
+            // Signed once, so that the event has one id on all relays and the Client drops the copies.
+            let signed = relay::sign(&self.keys, self.client_key, &content);
+            let taken = Arc::new(AtomicBool::new(false));
             for url in &self.publish {
                 // A relay that has been unreachable for long has a full queue: the event is not sent there.
                 let _ = self.relays[url].try_send(relay::Publish {
-                    id: event.id.to_hex(),
-                    text: text.clone(),
+                    content: content.clone(),
+                    recipient: self.client_key,
+                    signed: signed.clone(),
+                    taken: taken.clone(),
                     accepted: accepted.filter(|_| i + 1 == parts.len()).cloned(),
                 });
             }

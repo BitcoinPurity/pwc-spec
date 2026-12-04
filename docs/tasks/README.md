@@ -66,6 +66,7 @@ Requirements: `input/requirements.md` §9. The Rust tests use a relay and a REMO
 | [TASK-028](TASK-028.md) | Events refused as rate-limited are sent again with backoff | M26 | REMOTE §5.2 | Done |
 | [TASK-029](TASK-029.md) | A connection pauses when a relay limits it | M27 | REMOTE §5.2 | Done |
 | [TASK-030](TASK-030.md) | A connection sends one event at a time | M28 | REMOTE §5.2 | Done |
+| [TASK-031](TASK-031.md) | Events sent late are signed again | M29 | REMOTE §5.2, §5.5 | Done |
 
 Not applicable: R-01, R-02, R-04, R-13, R-16 and R-17 are tests of the Client side.
 

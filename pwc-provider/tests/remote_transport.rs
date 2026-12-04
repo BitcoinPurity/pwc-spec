@@ -349,6 +349,24 @@ async fn a_connection_pauses_after_a_relay_refused_an_event_as_rate_limited() {
     assert_eq!(of_client.events().len(), 4);
 }
 
+/// An event that one relay of the Client refused as rate-limited and another accepted is not sent again.
+#[tokio::test]
+async fn an_event_that_another_relay_accepted_is_not_sent_again() {
+    let mut h = Harness::start(Config::default()).await;
+    let (own, plain) = (Relay::start().await, Relay::start().await);
+    let limiting = Relay::rate_limiting(Duration::from_secs(20)).await;
+    let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&own.url)).unwrap();
+    let mut c = RemoteClient::new(&[&plain, &limiting]).await;
+    pair(&mut h, &remote, &mut c).await;
+
+    assert_eq!(c.ok("remote.ping", json!({})).await, json!({}));
+    assert!(c.recv_within(Duration::from_secs(33)).await.is_none());
+    assert_eq!(
+        (plain.events().len(), limiting.events().len(), limiting.refusals()),
+        (2, 1, 1)
+    );
+}
+
 /// An event that the relay refuses again after the pause is sent once more, 60 seconds later.
 #[tokio::test]
 async fn an_event_refused_twice_as_rate_limited_waits_60_seconds_more() {

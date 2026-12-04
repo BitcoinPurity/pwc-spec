@@ -99,7 +99,7 @@ impl Relay {
     }
 
     /// A relay that accepts one event and refuses the next as rate-limited, and with it every event of the
-    /// `period` that follows. It answers an event after 200 ms.
+    /// `period` that follows. It answers an event after 200 ms, and refuses an event older than 20 seconds.
     pub async fn rate_limiting(period: Duration) -> Relay {
         Self::run(Mode::RateLimiting(period)).await
     }
@@ -201,6 +201,11 @@ async fn relay_connection(state: Arc<RelayState>, url: String, stream: TcpStream
                         } else if state.mode == Mode::Slow {
                             queued.push((tokio::time::Instant::now() + SLOW, m.clone()));
                             vec![]
+                        } else if matches!(state.mode, Mode::RateLimiting(_))
+                            && e["created_at"].as_u64().unwrap() + 20 < now()
+                        {
+                            state.refused.lock().unwrap().push(tokio::time::Instant::now());
+                            vec![json!(["OK", e["id"], false, "invalid: ephemeral event expired"])]
                         } else if matches!(state.mode, Mode::RateLimiting(period) if {
                             // The answer of a relay elsewhere takes time.
                             tokio::time::sleep(Duration::from_millis(200)).await;

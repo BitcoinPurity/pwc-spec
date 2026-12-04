@@ -79,6 +79,7 @@ Other rules:
 - `pwc.event` is sent to a Client holding `events:read`. When the pairing's output buffer (`event_buffer`) is full, the event is dropped.
 - Relay connections: one per pairing and relay. Reconnection after 1 second, doubling to at most 60. A ping every 30 seconds; a connection silent for 90 seconds is replaced, and so is one on which a relay message above 262144 bytes arrives. A connection that is no longer used waits up to 2 seconds for the relay's `OK` to the events it sent, then closes.
 - An `EVENT` is sent after the relay's `OK` to the one before, of either value, or 2 seconds after that one was sent.
+- An event sent more than 30 seconds after it was signed is signed again, with a new `created_at` and `id`, unless another relay of the pairing answered it with `OK` true; then it is not sent.
 - After the relay refused an event with `OK` false and a reason that starts with `rate-limited`, the connection sends nothing for 30 seconds. Then it sends the refused events again, the oldest first, each after the relay's `OK` to the one before, and after them the events that waited. A second refusal of an event makes the pause 60 seconds; after a third the event is given up. An event refused for another reason, `banned` included, is not sent again, except after NIP-42 authentication.
 - NIP-42: an `AUTH` challenge is answered with an event signed by the pairing's transport key; the subscription is then sent again, and each event the relay refused with `auth-required` once more.
 
