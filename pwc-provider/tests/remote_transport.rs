@@ -315,20 +315,63 @@ async fn the_provider_listens_on_its_relays_before_it_announces_them() {
     assert_eq!(c.ok("remote.ping", json!({})).await, json!({}));
 }
 
-/// An event that a relay refuses as rate-limited is sent again, after 1 second and then after 2.
-#[tokio::test]
-async fn an_event_refused_as_rate_limited_is_sent_again() {
+/// A Client whose relay limits writes for `period`, paired: the relay accepted `remote.paired` and refuses
+/// the event after it.
+async fn limited(period: u64) -> (Harness, Relay, Relay, Remote, RemoteClient) {
     let mut h = Harness::start(Config::default()).await;
-    let (own, of_client) = (Relay::start().await, Relay::rate_limiting().await);
+    let (own, of_client) = (
+        Relay::start().await,
+        Relay::rate_limiting(Duration::from_secs(period)).await,
+    );
     let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&own.url)).unwrap();
     let mut c = RemoteClient::new(&[&of_client]).await;
     pair(&mut h, &remote, &mut c).await;
-    assert_eq!(of_client.events().len(), 1, "remote.paired, accepted once");
+    (h, own, of_client, remote, c)
+}
 
+/// After a relay refused an event as rate-limited, its connection sends nothing for 30 seconds. Then the
+/// refused event arrives, and after it those that waited, in their order.
+#[tokio::test]
+async fn a_connection_pauses_after_a_relay_refused_an_event_as_rate_limited() {
+    let (_h, _own, of_client, _remote, mut c) = limited(20).await;
     let sent = tokio::time::Instant::now();
-    assert_eq!(c.ok("remote.ping", json!({})).await, json!({}));
-    assert!(sent.elapsed() >= Duration::from_secs(3), "{:?}", sent.elapsed());
-    assert_eq!(of_client.events().len(), 2);
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        ids.push(c.send_request("remote.ping", json!({})).await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    for id in ids {
+        let answer = c.recv_within(Duration::from_secs(40)).await.expect("an answer");
+        assert_eq!(answer["id"], json!(id));
+    }
+    assert!(sent.elapsed() >= Duration::from_secs(30), "{:?}", sent.elapsed());
+    assert_eq!(of_client.refusals(), 1, "nothing was sent during the pause");
+    assert_eq!(of_client.events().len(), 4);
+}
+
+/// An event that the relay refuses again after the pause is sent once more, 60 seconds later.
+#[tokio::test]
+async fn an_event_refused_twice_as_rate_limited_waits_60_seconds_more() {
+    let (_h, _own, of_client, _remote, mut c) = limited(45).await;
+    let sent = tokio::time::Instant::now();
+    let id = c.send_request("remote.ping", json!({})).await;
+    let answer = c.recv_within(Duration::from_secs(100)).await.expect("an answer");
+    assert_eq!(answer["id"], json!(id));
+    assert!(sent.elapsed() >= Duration::from_secs(90), "{:?}", sent.elapsed());
+    assert_eq!(of_client.refusals(), 2);
+}
+
+/// An event refused three times is given up, and the connection sends what comes next.
+#[tokio::test]
+async fn an_event_refused_three_times_as_rate_limited_is_given_up() {
+    let (_h, _own, of_client, _remote, mut c) = limited(600).await;
+    c.send_request("remote.ping", json!({})).await;
+    assert!(c.recv_within(Duration::from_secs(95)).await.is_none());
+    assert_eq!(of_client.refusals(), 3);
+
+    c.send_request("remote.ping", json!({})).await;
+    assert!(c.recv_within(Duration::from_secs(2)).await.is_none());
+    assert_eq!(of_client.refusals(), 4, "the next event was sent at once");
 }
 
 /// The pairing exists once a relay of the Client accepted `remote.paired`, not once it was sent.

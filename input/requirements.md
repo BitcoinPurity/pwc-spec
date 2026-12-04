@@ -215,7 +215,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 | Events | A `pwc.event` that does not fit a pairing's output buffer is dropped; the pairing stays |
 | State | The snapshot also holds each pairing's transport private key, the Client's key and relays, the Provider's relays and the `session_id`. Its version stays 1, and older snapshots load |
 | Paired Clients | `PairedClient` and the `Requester` of a prompt carry the Client's transport key and relays for a REMOTE pairing. `unpair_client` removes a pairing with the effect of `remote.unpair` |
-| Rate limits | An event that a relay refuses with `OK` false and a reason that starts with `rate-limited` is sent again on the same connection after 1 second, then after 2, 4, 8 and 16 seconds, and given up after that. Other refusals are not repeated |
+| Rate limits | When a relay refuses an event with `OK` false and a reason that starts with `rate-limited`, its connection sends nothing for 30 seconds. It then sends the refused events again, the oldest first and one at a time, each after the relay answered the one before; the events that came in the meantime follow. An event refused a second time makes the connection wait 60 seconds, and an event refused a third time is given up. Other refusals are not repeated. A connection that is no longer used does not wait for a pause, and `remote.paired` refused this way makes `pair` fail, because its 10 seconds pass first. The times come from relay.damus.io, which accepts an event again between 16 and 48 seconds after it refused one, and refuses everything from an address for 1 to 2 minutes after three refusals in a row: sending again after 1 and 2 seconds brought that ban |
 | NIP-42 | An `AUTH` challenge is answered with the pairing's transport key; the subscription and the events the relay refused for lack of authentication are then sent again, once |
 | Demo binary | `--relay URL`, repeatable, starts REMOTE. A line on standard input that starts with `pwc-remote://` is a pairing URI |
 | Java SDK | `RemoteServer` (`start`, `pair`, `close`), `RemotePairingPrompt`, `RemoteException`, and `remote` in `PairedClient` and `Requester`. Version 0.3.0, published on a tag `pwc-provider-java-v0.3.0` |
@@ -237,7 +237,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 - The demo binary with `--relay` pairs from a URI on its standard input and answers the Client.
 - `./gradlew build` in `pwc-provider-java/` passes; its tests pair a Java Provider with `remote_peer`, compare the SAS, answer requests, are unpaired by the Client, and refuse a pairing.
 - A relay that handles its input late receives the last message of a pairing before the connection closes, and the first request of a Client is answered when the Provider's relay is slower than the Client's.
-- An event that a relay first refuses as rate-limited arrives after the Provider sent it again.
+- An event that a relay refuses as rate-limited arrives after a pause of 30 seconds, and after 60 more when the relay refuses it again. During a pause the connection sends nothing; the events that waited arrive after it, in their order. An event refused three times is given up, and the connection sends again.
 - The process still has no TCP or UDP listener.
 - The checks of sections 4, 6.4, 7.3 and 8.3 still pass.
 

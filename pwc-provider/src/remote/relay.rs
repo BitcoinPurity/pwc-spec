@@ -28,10 +28,12 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 /// How long a connection that is no longer used waits for the relay's answers to what it sent.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-/// An event the relay refuses as rate-limited is sent again after this long, then after twice as long each
-/// time, `RESENDS` times at most.
-const FIRST_RESEND: Duration = Duration::from_secs(1);
-const RESENDS: u32 = 5;
+/// After the relay refused an event as rate-limited, the connection sends nothing for this long, and for
+/// twice as long when the relay refuses the event again. Sooner or more often makes it worse: relay.damus.io
+/// accepts again only some 20 seconds after a refusal, and bans an address after three refusals in a row.
+const FIRST_PAUSE: Duration = Duration::from_secs(30);
+/// How often an event that the relay refused as rate-limited is sent again.
+const RESENDS: u32 = 2;
 /// Larger than any event of this profile: NIP-44 carries at most 65,535 bytes of plaintext.
 const MAX_RELAY_MESSAGE_BYTES: usize = 262_144;
 /// The last events sent, kept until the relay answers them and to send again when it asks for authentication
@@ -56,9 +58,9 @@ struct Sent {
     accepted: Option<Arc<Notify>>,
     /// Whether the relay accepted or refused it; a request to authenticate first is not an answer.
     answered: bool,
-    /// How often it was sent again after the relay refused it as rate-limited, and when it is sent next.
-    resent: u32,
-    resend_at: Option<Instant>,
+    /// How often the relay refused it as rate-limited, and whether it waits to be sent again.
+    refusals: u32,
+    limited: bool,
 }
 
 fn tls() -> Arc<rustls::ClientConfig> {
@@ -147,6 +149,10 @@ async fn session(
     // Set when the pairing stopped using this relay: until then the relay may answer what was sent.
     let mut released: Option<Instant> = None;
     // Events the relay refused before it was answered, and events already sent a second time.
+    // While the relay limits this connection: nothing is sent until `paused`, and `probe` is the event sent
+    // again whose answer is awaited.
+    let mut paused: Option<Instant> = None;
+    let mut probe: Option<String> = None;
     let mut refused: Vec<String> = Vec::new();
     let mut repeated: HashSet<String> = HashSet::new();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
@@ -157,9 +163,20 @@ async fn session(
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, async { while stream.next().await.is_some() {} }).await;
             return End::Released;
         }
-        let resend = kept.iter().filter_map(|s| s.resend_at).min();
+        // After a pause the events the relay refused as rate-limited go out one at a time, each after the
+        // answer to the one before, and nothing else is sent until then.
+        if paused.is_none() && probe.is_none() {
+            if let Some(sent) = kept.iter_mut().find(|s| s.limited) {
+                if sink.send(Message::Text(sent.text.clone().into())).await.is_err() {
+                    return End::Lost;
+                }
+                sent.limited = false;
+                probe = Some(sent.id.clone());
+            }
+        }
+        let holding = paused.is_some() || probe.is_some();
         let again: Vec<String> = tokio::select! {
-            p = publish.recv(), if released.is_none() => {
+            p = publish.recv(), if released.is_none() && !holding => {
                 let Some(p) = p else {
                     // A relay may drop what a connection sent just before it closed: wait for its answers.
                     released = Some(Instant::now() + ANSWER_TIMEOUT);
@@ -176,19 +193,13 @@ async fn session(
                     text: p.text,
                     accepted: p.accepted,
                     answered: false,
-                    resent: 0,
-                    resend_at: None,
+                    refusals: 0,
+                    limited: false,
                 });
                 continue;
             }
-            _ = tokio::time::sleep_until(resend.unwrap_or_else(Instant::now)), if resend.is_some() => {
-                let now = Instant::now();
-                for sent in kept.iter_mut().filter(|s| s.resend_at.is_some_and(|at| at <= now)) {
-                    sent.resend_at = None;
-                    if sink.send(Message::Text(sent.text.clone().into())).await.is_err() {
-                        return End::Lost;
-                    }
-                }
+            _ = tokio::time::sleep_until(paused.unwrap_or_else(Instant::now)), if paused.is_some() => {
+                paused = None;
                 continue;
             }
             _ = tokio::time::sleep_until(released.unwrap_or_else(Instant::now)), if released.is_some() => continue,
@@ -233,15 +244,18 @@ async fn session(
                     }
                     (Some("OK"), [_, Value::String(id), Value::Bool(false), Value::String(reason)])
                         if reason.starts_with("rate-limited")
-                            && kept.iter().any(|s| s.id == *id && s.resent < RESENDS) =>
+                            && kept.iter().any(|s| s.id == *id && s.refusals < RESENDS) =>
                     {
+                        probe.take_if(|p| p == id);
                         for sent in kept.iter_mut().filter(|s| s.id == *id) {
-                            sent.resend_at = Some(Instant::now() + FIRST_RESEND * 2u32.pow(sent.resent));
-                            sent.resent += 1;
+                            paused = paused.max(Some(Instant::now() + FIRST_PAUSE * 2u32.pow(sent.refusals)));
+                            sent.refusals += 1;
+                            sent.limited = true;
                         }
                         continue;
                     }
                     (Some("OK"), [_, Value::String(id), Value::Bool(accepted), ..]) => {
+                        probe.take_if(|p| p == id);
                         if let Some(sent) = kept.iter_mut().find(|s| s.id == *id) {
                             sent.answered = true;
                             if let Some(waiting) = sent.accepted.take().filter(|_| *accepted) {

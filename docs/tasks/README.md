@@ -64,6 +64,7 @@ Requirements: `input/requirements.md` §9. The Rust tests use a relay and a REMO
 | [TASK-026](TASK-026.md) | REMOTE in the Java Provider SDK 0.3.0 | M24 | — | Done |
 | [TASK-027](TASK-027.md) | Relay answers: subscription before `remote.paired`, `OK` before closing | M25 | REMOTE §4.3, §5.2 | Done |
 | [TASK-028](TASK-028.md) | Events refused as rate-limited are sent again with backoff | M26 | REMOTE §5.2 | Done |
+| [TASK-029](TASK-029.md) | A connection pauses when a relay limits it | M27 | REMOTE §5.2 | Done |
 
 Not applicable: R-01, R-02, R-04, R-13, R-16 and R-17 are tests of the Client side.
 

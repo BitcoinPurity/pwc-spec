@@ -46,8 +46,8 @@ struct RelayState {
     log: Mutex<Vec<Value>>,
     kill: broadcast::Sender<()>,
     mode: Mode,
-    /// How often a rate-limiting relay has refused each event.
-    refused: Mutex<HashMap<String, usize>>,
+    /// When a rate-limiting relay refused an event.
+    refused: Mutex<Vec<tokio::time::Instant>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -56,11 +56,8 @@ enum Mode {
     RequireAuth,
     Slow,
     Refusing,
-    RateLimiting,
+    RateLimiting(Duration),
 }
-
-/// How often a rate-limiting relay refuses an event before it accepts it.
-pub const RATE_LIMIT_REFUSALS: usize = 2;
 
 /// How long a slow relay takes to handle an event; a subscription takes it twice as long.
 const SLOW: Duration = Duration::from_millis(300);
@@ -101,9 +98,10 @@ impl Relay {
         Self::run(Mode::RequireAuth).await
     }
 
-    /// A relay that refuses each event `RATE_LIMIT_REFUSALS` times as rate-limited and then accepts it.
-    pub async fn rate_limiting() -> Relay {
-        Self::run(Mode::RateLimiting).await
+    /// A relay that accepts one event and refuses the next as rate-limited, and with it every event of the
+    /// `period` that follows.
+    pub async fn rate_limiting(period: Duration) -> Relay {
+        Self::run(Mode::RateLimiting(period)).await
     }
 
     async fn run(mode: Mode) -> Relay {
@@ -114,7 +112,7 @@ impl Relay {
             log: Mutex::new(Vec::new()),
             kill: broadcast::channel(4).0,
             mode,
-            refused: Mutex::new(HashMap::new()),
+            refused: Mutex::new(Vec::new()),
         });
         let task = tokio::spawn({
             let (state, url) = (state.clone(), url.clone());
@@ -130,6 +128,11 @@ impl Relay {
     /// Every event the relay accepted, in order.
     pub fn events(&self) -> Vec<Value> {
         self.state.log.lock().unwrap().clone()
+    }
+
+    /// How many events a rate-limiting relay refused.
+    pub fn refusals(&self) -> usize {
+        self.state.refused.lock().unwrap().len()
     }
 
     /// Closes every open connection; the relay keeps accepting new ones.
@@ -198,12 +201,15 @@ async fn relay_connection(state: Arc<RelayState>, url: String, stream: TcpStream
                         } else if state.mode == Mode::Slow {
                             queued.push((tokio::time::Instant::now() + SLOW, m.clone()));
                             vec![]
-                        } else if state.mode == Mode::RateLimiting && {
+                        } else if matches!(state.mode, Mode::RateLimiting(period) if {
                             let mut refused = state.refused.lock().unwrap();
-                            let n = refused.entry(e["id"].as_str().unwrap().into()).or_default();
-                            *n += 1;
-                            *n <= RATE_LIMIT_REFUSALS
-                        } {
+                            let limited = !state.log.lock().unwrap().is_empty()
+                                && refused.first().is_none_or(|first| first.elapsed() < period);
+                            if limited {
+                                refused.push(tokio::time::Instant::now());
+                            }
+                            limited
+                        }) {
                             vec![json!(["OK", e["id"], false, "rate-limited: slow down"])]
                         } else {
                             vec![accept(e)]
