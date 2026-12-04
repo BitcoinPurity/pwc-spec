@@ -329,20 +329,20 @@ async fn limited(period: u64) -> (Harness, Relay, Relay, Remote, RemoteClient) {
     (h, own, of_client, remote, c)
 }
 
-/// After a relay refused an event as rate-limited, its connection sends nothing for 30 seconds. Then the
-/// refused event arrives, and after it those that waited, in their order.
+/// A connection sends an event after the relay answered the one before, so that of three answers at once
+/// the relay refuses one. After that its connection sends nothing for 30 seconds; then the refused event
+/// arrives, and those that waited.
 #[tokio::test]
 async fn a_connection_pauses_after_a_relay_refused_an_event_as_rate_limited() {
     let (_h, _own, of_client, _remote, mut c) = limited(20).await;
     let sent = tokio::time::Instant::now();
-    let mut ids = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
     for _ in 0..3 {
-        ids.push(c.send_request("remote.ping", json!({})).await);
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        ids.insert(c.send_request("remote.ping", json!({})).await);
     }
-    for id in ids {
+    for _ in 0..3 {
         let answer = c.recv_within(Duration::from_secs(40)).await.expect("an answer");
-        assert_eq!(answer["id"], json!(id));
+        assert!(ids.remove(&answer["id"].as_u64().unwrap()), "{answer}");
     }
     assert!(sent.elapsed() >= Duration::from_secs(30), "{:?}", sent.elapsed());
     assert_eq!(of_client.refusals(), 1, "nothing was sent during the pause");

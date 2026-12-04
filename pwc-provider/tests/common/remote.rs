@@ -99,7 +99,7 @@ impl Relay {
     }
 
     /// A relay that accepts one event and refuses the next as rate-limited, and with it every event of the
-    /// `period` that follows.
+    /// `period` that follows. It answers an event after 200 ms.
     pub async fn rate_limiting(period: Duration) -> Relay {
         Self::run(Mode::RateLimiting(period)).await
     }
@@ -202,6 +202,8 @@ async fn relay_connection(state: Arc<RelayState>, url: String, stream: TcpStream
                             queued.push((tokio::time::Instant::now() + SLOW, m.clone()));
                             vec![]
                         } else if matches!(state.mode, Mode::RateLimiting(period) if {
+                            // The answer of a relay elsewhere takes time.
+                            tokio::time::sleep(Duration::from_millis(200)).await;
                             let mut refused = state.refused.lock().unwrap();
                             let limited = !state.log.lock().unwrap().is_empty()
                                 && refused.first().is_none_or(|first| first.elapsed() < period);

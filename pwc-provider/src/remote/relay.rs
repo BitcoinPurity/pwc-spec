@@ -25,7 +25,8 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(60);
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
-/// How long a connection that is no longer used waits for the relay's answers to what it sent.
+/// How long a connection waits for the relay's answer to an event before it sends the next, and how long
+/// one that is no longer used waits for the answers to what it sent.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// After the relay refused an event as rate-limited, the connection sends nothing for this long, and for
@@ -149,10 +150,11 @@ async fn session(
     // Set when the pairing stopped using this relay: until then the relay may answer what was sent.
     let mut released: Option<Instant> = None;
     // Events the relay refused before it was answered, and events already sent a second time.
-    // While the relay limits this connection: nothing is sent until `paused`, and `probe` is the event sent
-    // again whose answer is awaited.
+    // One event at a time, so that a relay that limits writes refuses one event and not several: `awaited`
+    // is the event sent last and how long its answer is waited for. After such a refusal nothing is sent
+    // until `paused`.
     let mut paused: Option<Instant> = None;
-    let mut probe: Option<String> = None;
+    let mut awaited: Option<(String, Instant)> = None;
     let mut refused: Vec<String> = Vec::new();
     let mut repeated: HashSet<String> = HashSet::new();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
@@ -163,18 +165,17 @@ async fn session(
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, async { while stream.next().await.is_some() {} }).await;
             return End::Released;
         }
-        // After a pause the events the relay refused as rate-limited go out one at a time, each after the
-        // answer to the one before, and nothing else is sent until then.
-        if paused.is_none() && probe.is_none() {
+        // After a pause the events the relay refused as rate-limited go out first.
+        if paused.is_none() && awaited.is_none() {
             if let Some(sent) = kept.iter_mut().find(|s| s.limited) {
                 if sink.send(Message::Text(sent.text.clone().into())).await.is_err() {
                     return End::Lost;
                 }
                 sent.limited = false;
-                probe = Some(sent.id.clone());
+                awaited = Some((sent.id.clone(), Instant::now() + ANSWER_TIMEOUT));
             }
         }
-        let holding = paused.is_some() || probe.is_some();
+        let holding = paused.is_some() || awaited.is_some();
         let again: Vec<String> = tokio::select! {
             p = publish.recv(), if released.is_none() && !holding => {
                 let Some(p) = p else {
@@ -185,6 +186,7 @@ async fn session(
                 if sink.send(Message::Text(p.text.clone().into())).await.is_err() {
                     return End::Lost;
                 }
+                awaited = Some((p.id.clone(), Instant::now() + ANSWER_TIMEOUT));
                 if kept.len() == KEPT_EVENTS {
                     kept.remove(kept.iter().position(|s| s.answered).unwrap_or(0));
                 }
@@ -200,6 +202,10 @@ async fn session(
             }
             _ = tokio::time::sleep_until(paused.unwrap_or_else(Instant::now)), if paused.is_some() => {
                 paused = None;
+                continue;
+            }
+            _ = tokio::time::sleep_until(awaited.as_ref().map_or_else(Instant::now, |a| a.1)), if awaited.is_some() => {
+                awaited = None;
                 continue;
             }
             _ = tokio::time::sleep_until(released.unwrap_or_else(Instant::now)), if released.is_some() => continue,
@@ -246,7 +252,7 @@ async fn session(
                         if reason.starts_with("rate-limited")
                             && kept.iter().any(|s| s.id == *id && s.refusals < RESENDS) =>
                     {
-                        probe.take_if(|p| p == id);
+                        awaited.take_if(|a| a.0 == *id);
                         for sent in kept.iter_mut().filter(|s| s.id == *id) {
                             paused = paused.max(Some(Instant::now() + FIRST_PAUSE * 2u32.pow(sent.refusals)));
                             sent.refusals += 1;
@@ -255,7 +261,7 @@ async fn session(
                         continue;
                     }
                     (Some("OK"), [_, Value::String(id), Value::Bool(accepted), ..]) => {
-                        probe.take_if(|p| p == id);
+                        awaited.take_if(|a| a.0 == *id);
                         if let Some(sent) = kept.iter_mut().find(|s| s.id == *id) {
                             sent.answered = true;
                             if let Some(waiting) = sent.accepted.take().filter(|_| *accepted) {
