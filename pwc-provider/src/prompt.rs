@@ -31,6 +31,15 @@ impl fmt::Display for PeerInfo {
     }
 }
 
+/// The Client of a REMOTE pairing (REMOTE §3, §5.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemotePeer {
+    /// The Client's transport public key, 64 lowercase hex characters.
+    pub client_key: String,
+    /// The relays the Client listens on.
+    pub relays: Vec<String>,
+}
+
 /// LOCAL §5.3 pairing prompt.
 #[derive(Debug, Clone)]
 pub struct PairingRequest {
@@ -59,21 +68,56 @@ impl fmt::Display for PairingRequest {
     }
 }
 
+/// REMOTE §4.2 pairing prompt.
+#[derive(Debug, Clone)]
+pub struct RemotePairingRequest {
+    pub claimed_name: Text,
+    /// The relays the Client listens on.
+    pub relays: Vec<String>,
+    /// The short authentication string of REMOTE §4.4, 6 decimal digits.
+    pub sas: String,
+    /// The Client's transport public key, 64 lowercase hex characters.
+    pub client_key: String,
+}
+
+impl fmt::Display for RemotePairingRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "Pairing request from another device, by an application calling itself \"{}\" (claimed by the application, unverified)",
+            self.claimed_name
+        )?;
+        writeln!(f, "  relays: {}", self.relays.join(", "))?;
+        writeln!(f, "  transport key: {}", self.client_key)?;
+        write!(
+            f,
+            "  authentication code: {} (the application shows it after pairing; confirm there that both are the same)",
+            self.sas
+        )
+    }
+}
+
 /// The requesting Client as recorded at pairing; its name is a claim.
 #[derive(Debug, Clone)]
 pub struct Requester {
     pub client_id: Id,
     pub claimed_name: Text,
     pub peer: PeerInfo,
+    /// Present for a Client paired over REMOTE; `peer` is then empty.
+    pub remote: Option<RemotePeer>,
 }
 
 impl fmt::Display for Requester {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "\"{}\" (claimed by the application, unverified; {}; {})",
-            self.claimed_name, self.client_id, self.peer
-        )
+            "\"{}\" (claimed by the application, unverified; {}; ",
+            self.claimed_name, self.client_id
+        )?;
+        match &self.remote {
+            Some(r) => write!(f, "another device, transport key {})", r.client_key),
+            None => write!(f, "{})", self.peer),
+        }
     }
 }
 
@@ -212,6 +256,10 @@ pub enum Prompt {
         request: PairingRequest,
         reply: oneshot::Sender<bool>,
     },
+    RemotePairing {
+        request: RemotePairingRequest,
+        reply: oneshot::Sender<bool>,
+    },
     Permissions {
         request: PermissionRequest,
         reply: oneshot::Sender<Option<GrantChoice>>,
@@ -230,6 +278,7 @@ impl fmt::Display for Prompt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Prompt::Pairing { request, .. } => request.fmt(f),
+            Prompt::RemotePairing { request, .. } => request.fmt(f),
             Prompt::Permissions { request, .. } => request.fmt(f),
             Prompt::SignPsbt { request, .. } => request.fmt(f),
             Prompt::SignMessage { request, .. } => request.fmt(f),

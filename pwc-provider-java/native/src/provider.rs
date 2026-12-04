@@ -1,4 +1,4 @@
-//! Native methods of `Provider`, `LocalServer` and `Prompt`.
+//! Native methods of `Provider`, `LocalServer`, `RemoteServer` and `Prompt`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,8 +10,10 @@ use pwc_provider::backend::{BackendEvent, WalletBackend};
 use pwc_provider::local::{self, EndpointError};
 use pwc_provider::memory::MemoryBackend;
 use pwc_provider::provider::{PairedClient, Provider, StateError};
+use pwc_provider::remote::{self, Remote, RemoteError};
 use pwc_provider::types::{Id, Timestamp};
 use serde_json::Value;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::convert::*;
@@ -151,10 +153,11 @@ fn paired_client<'l>(env: &mut JNIEnv<'l>, c: &PairedClient) -> Result<JObject<'
     let paired = instant(env, c.paired_at)?;
     let last = instant(env, c.last_connected_at)?;
     let peer = prompts::peer(env, &c.peer)?;
+    let remote = prompts::remote_peer(env, c.remote.as_ref())?;
     new(
         env,
         "PairedClient",
-        &format!("({STRING}{STRING}{STRING}{INSTANT}{INSTANT}L{PKG}PeerInfo;)V"),
+        &format!("({STRING}{STRING}{STRING}{INSTANT}{INSTANT}L{PKG}PeerInfo;L{PKG}RemotePeer;)V"),
         &[
             (&id).into(),
             (&name).into(),
@@ -162,6 +165,7 @@ fn paired_client<'l>(env: &mut JNIEnv<'l>, c: &PairedClient) -> Result<JObject<'
             (&paired).into(),
             (&last).into(),
             (&peer).into(),
+            (&remote).into(),
         ],
     )
 }
@@ -434,6 +438,91 @@ pub extern "system" fn Java_org_bitcoinpurity_pwc_provider_Native_serverClose<'l
         while !server.task.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// REMOTE transport
+
+pub struct RemoteHandle {
+    remote: Arc<Remote>,
+    /// Dropped with the handle, which ends the pairings that wait for the User.
+    closed: watch::Sender<()>,
+}
+
+fn remote_error(e: RemoteError) -> Error {
+    let kind = match &e {
+        RemoteError::InvalidRelay(_) => "INVALID_RELAY",
+        RemoteError::InvalidUri(_) => "INVALID_URI",
+        RemoteError::Refused => "REFUSED",
+        RemoteError::Expired => "EXPIRED",
+        RemoteError::RelayUnavailable => "RELAY_UNAVAILABLE",
+    };
+    Error::Kind {
+        class: "org/bitcoinpurity/pwc/provider/RemoteException",
+        kind,
+        message: e.to_string(),
+        path: None,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_bitcoinpurity_pwc_provider_Native_remoteStart<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    p: jlong,
+    provider_id: JString<'l>,
+    relays: JObject<'l>,
+) -> jlong {
+    native(&mut env, 0, |env| {
+        let id = get_string(env, &provider_id)?;
+        let relays = string_list(env, &relays)?;
+        // SAFETY: the Java Provider keeps its handle alive during the call.
+        let provider = unsafe { get::<ProviderHandle>(p) }.clone();
+        let remote = remote::start(provider, &id, &relays).map_err(remote_error)?;
+        Ok(into_ptr(RemoteHandle {
+            remote: Arc::new(remote),
+            closed: watch::channel(()).0,
+        }))
+    })
+}
+
+/// Blocks until the pairing is made or fails, or the server is closed.
+#[no_mangle]
+pub extern "system" fn Java_org_bitcoinpurity_pwc_provider_Native_remotePair<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    r: jlong,
+    uri: JString<'l>,
+) -> jobject {
+    native(&mut env, std::ptr::null_mut(), |env| {
+        let uri = get_string(env, &uri)?;
+        // SAFETY: the Java RemoteServer keeps its handle alive until the call has taken what it needs here.
+        let handle = unsafe { get::<RemoteHandle>(r) };
+        let (remote, mut closed) = (handle.remote.clone(), handle.closed.subscribe());
+        let client = crate::runtime().block_on(async {
+            tokio::select! {
+                paired = remote.pair(&uri) => paired.map_err(remote_error),
+                _ = closed.changed() => Err(Error::Throw {
+                    class: "java/lang/IllegalStateException",
+                    message: "closed".into(),
+                }),
+            }
+        })?;
+        Ok(paired_client(env, &client)?.into_raw())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_bitcoinpurity_pwc_provider_Native_remoteClose<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    r: jlong,
+) {
+    // SAFETY: called once by the Java handle's cleaner.
+    native(&mut env, (), |_| {
+        unsafe { free::<RemoteHandle>(r) };
         Ok(())
     })
 }

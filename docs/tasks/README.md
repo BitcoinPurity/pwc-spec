@@ -53,6 +53,23 @@ Requirements: `input/requirements.md` §7 and §8.
 | [TASK-022](TASK-022.md) | `local.hello` reports the endpoint's `provider_id` | M21 | Done |
 | [TASK-023](TASK-023.md) | Backend calls without the state lock | M21 | Done |
 
+## REMOTE transport and Java Provider SDK 0.3.0
+
+Requirements: `input/requirements.md` §9. The Rust tests use a relay and a REMOTE Client inside the tests (`pwc-provider/tests/common/remote.rs`); the Java tests run them as the program `remote_peer`.
+
+| Task | Title | Milestone | Tests covered | Status |
+|---|---|---|---|---|
+| [TASK-024](TASK-024.md) | REMOTE pairing, events and methods | M22 | R-03, R-05 to R-12, R-14, R-15, R-18 | Done |
+| [TASK-025](TASK-025.md) | Relay connections, state and the demo | M23 | REMOTE §5.2, §7, §8 | Done |
+| [TASK-026](TASK-026.md) | REMOTE in the Java Provider SDK 0.3.0 | M24 | — | Done |
+| [TASK-027](TASK-027.md) | Relay answers: subscription before `remote.paired`, `OK` before closing | M25 | REMOTE §4.3, §5.2 | Done |
+| [TASK-028](TASK-028.md) | Events refused as rate-limited are sent again with backoff | M26 | REMOTE §5.2 | Done |
+| [TASK-029](TASK-029.md) | A connection pauses when a relay limits it | M27 | REMOTE §5.2 | Done |
+| [TASK-030](TASK-030.md) | A connection sends one event at a time | M28 | REMOTE §5.2 | Done |
+| [TASK-031](TASK-031.md) | Events sent late are signed again | M29 | REMOTE §5.2, §5.5 | Done |
+
+Not applicable: R-01, R-02, R-04, R-13, R-16 and R-17 are tests of the Client side.
+
 # PWC LOCAL Client (Rust)
 
 | Task | Title | Tests covered | Status |

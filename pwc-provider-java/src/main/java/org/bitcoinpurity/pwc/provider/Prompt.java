@@ -6,7 +6,8 @@ import java.lang.ref.Reference;
  * A request for a User decision. A prompt that is never answered is refused when it is garbage-collected. An
  * answer to a withdrawn prompt has no effect; a second answer throws {@link IllegalStateException}.
  */
-public abstract sealed class Prompt permits PairingPrompt, PermissionPrompt, PsbtSignPrompt, MessageSignPrompt {
+public abstract sealed class Prompt
+        permits PairingPrompt, RemotePairingPrompt, PermissionPrompt, PsbtSignPrompt, MessageSignPrompt {
     private final NativeHandle handle;
     private final String text;
 

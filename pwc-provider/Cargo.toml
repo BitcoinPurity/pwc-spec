@@ -2,21 +2,27 @@
 name = "pwc-provider"
 version = "0.1.0"
 edition = "2021"
-description = "PWC Provider: Core v0.2.1 over the LOCAL transport v0.1.0"
+description = "PWC Provider: Core v0.2.1 over the LOCAL and REMOTE transports v0.1.0"
 license = "MIT"
 publish = false
 
 [dependencies]
 base64 = "0.22"
 bitcoin = { version = ">=0.32.8, <0.32.100", features = ["serde", "secp-recovery", "rand-std"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 getrandom = "0.2"
 libc = "0.2"
 miniscript = "13"
+nostr = { version = "0.45", default-features = false, features = ["std", "nip44", "os-rng"] }
 parking_lot = "0.12"
+percent-encoding = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["formatting", "parsing", "serde", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "sync", "time", "macros", "signal"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+webpki-roots = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }

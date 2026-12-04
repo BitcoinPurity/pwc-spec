@@ -6,8 +6,9 @@ Kept consistent with `input/requirements.md`. The specifications in `specs/` are
 
 | Deliverable | Description |
 |---|---|
-| Library `pwc_provider` | For embedding in a host wallet: protocol layer, LOCAL transport, backend trait, in-memory backend, state save and load |
-| Demo binary `pwc-provider` | Runs a LOCAL Provider on the in-memory backend, for Client development and conformance testing |
+| Library `pwc_provider` | For embedding in a host wallet: protocol layer, LOCAL transport, the Provider side of the REMOTE transport, backend trait, in-memory backend, state save and load |
+| Demo binary `pwc-provider` | Runs a LOCAL Provider on the in-memory backend, and with `--relay` a REMOTE one, for Client development and conformance testing |
+| Example `remote_peer` | A relay and a REMOTE Client in one process, the ones of the tests, to try a Provider by hand (`cargo run --example remote_peer`). With `--relay URL` the Client uses that relay, for example a public one, instead |
 
 ## 2. Features
 
@@ -43,19 +44,39 @@ All 24 methods; see the method table of `docs/api-contract.md`. Requests are eva
 
 ### 2.4 User approval
 
-The four kinds of User decision reach the host through the `Prompt` channel: pairing, permission requests, PSBT signing and message signing. A host that drops the reply refuses the request; the Provider withdraws a prompt by dropping its receiving end.
+The five kinds of User decision reach the host through the `Prompt` channel: LOCAL pairing, REMOTE pairing, permission requests, PSBT signing and message signing. The prompts of a REMOTE Client show its transport key and relays in place of a process. A host that drops the reply refuses the request; the Provider withdraws a prompt by dropping its receiving end.
 
 Demo binary:
 
 - `--approve ask` (default): prints the prompt on the terminal and reads y/n.
 - `--approve auto`: approves after `--approve-delay-ms` (default 300 ms) and prints a warning on standard error at startup. A permission request is granted as requested; without a requested network it is granted on `regtest`, and without requested wallets on every wallet of that network.
+- `--relay URL`, repeatable: also starts the REMOTE transport on these relays. A line on standard input that starts with `pwc-remote://` is then a pairing URI; every other line answers a prompt.
 
 ### 2.5 State save and load
 
-- `Provider::save_state()` exports a JSON snapshot: paired Clients (including `client_secret`), grants, Operations, idempotency records, reservations and the cursor key.
+- `Provider::save_state()` exports a JSON snapshot: paired Clients (including `client_secret`, and for a REMOTE pairing its transport private key, the Client's key and relays, the Provider's relays and the `session_id`), grants, Operations, idempotency records, reservations and the cursor key. The version is 1; a snapshot made before REMOTE existed loads.
 - `Provider::with_state(...)` restores one, and fails on an unknown version or corrupt content.
 - The snapshot contains secrets. The host chooses where to store it and protects it at least as well as its wallet files (LOCAL §7).
 - On load, Operations still waiting for approval become `failed` with `INTERNAL_ERROR` and `retryable: true`; records past their retention are dropped.
+
+### 2.6 REMOTE transport
+
+The Provider side of REMOTE v0.1.0: Clients on other devices, through Nostr relays.
+
+- The host starts it with the Provider's relays and calls `pair` with the `pwc-remote:` URI the User scanned or opened. LOCAL and REMOTE can serve one Provider at the same time.
+- Relays are `wss:` URLs; `ws:` is accepted to a loopback host only, for tests and local development. A list has at most 8 relays. A URI of another version, with a malformed key or secret, or without a usable relay is refused before any prompt.
+- Pairing: a fresh transport key per pairing. The prompt shows the claimed name, the Client's relays, its transport key and the 6-digit SAS of REMOTE §4.4, and waits `pairing_timeout`. On approval the Provider first waits until one of its relays has the subscription, because the Client answers there at once; `remote.paired` then goes to the Client's relays. The pairing exists once one of them accepted it (`OK` true); if that does not happen within 10 seconds, `pair` fails and nothing is kept. On refusal `remote.pairingRejected` is sent once.
+- Events are of kind 27180, signed, encrypted with NIP-44 version 2, and carry one `p` tag. An event is dropped without an answer if it is not from the paired Client's key, has other tags, fails verification or decryption, is more than 300 seconds from the Provider's clock, or has an id seen in the last 600 seconds (REMOTE §5.4, §5.5).
+- A message above 8192 bytes is sent in parts of at most 6000 bytes. Incoming parts are put together in any order, dropped when a message is not complete after 120 seconds, and refused when a message would exceed `max_message_bytes`, 1048576; the parts held for one pairing never exceed that together.
+- `remote.ping`, `remote.updateRelays` and `remote.unpair` are implemented. `remote.unpair` and the host's `unpair_client` delete the pairing and revoke the Client's grants.
+- One session per pairing, with the `session_id` of `remote.paired`; it is open while the transport runs, also across restarts with a saved state. Requests of one pairing run concurrently, at most 16 at a time; one more gets `RATE_LIMITED`.
+- A Client holding `events:read` receives `pwc.event`. An event that does not fit a pairing's output buffer is dropped, and the pairing stays.
+- Each pairing has its own connection to each of its relays, so that a relay cannot link two pairings through one subscription. A lost connection is made again after 1 second, doubling to at most 60; a connection silent for 90 seconds is replaced. A connection that is no longer used, after `remote.unpair`, a refusal or a change of relays, waits up to 2 seconds for the relay's `OK` to what it sent before it closes, because a relay may drop what arrived just before the close. A pairing keeps listening on the Provider relays it announced, also after a restart with other relays.
+- A connection sends one event at a time: the next goes out after the relay answered the one before with `OK`, or after 2 seconds without an answer. A relay that limits writes then refuses one event and not several.
+- An event is signed once, when its message is handed to the connections, and has one id on all relays. An event that a connection sends more than 30 seconds later is not sent when another relay of the pairing has accepted it; otherwise it is signed again with the current time, because relays refuse old ephemeral events.
+- When a relay refuses an event with `OK` false and a reason that starts with `rate-limited`, its connection sends nothing for 30 seconds. It then sends the refused events again, the oldest first and one at a time, each after the relay answered the one before; the events that came in the meantime follow. An event refused a second time makes the connection wait 60 seconds, and an event refused a third time is given up. Other refusals are not repeated. A connection that is no longer used does not wait for a pause.
+- A relay that asks for NIP-42 authentication is answered with the pairing's transport key; the subscription and the events it refused are then sent again, once.
+- The process opens no TCP or UDP listener; it connects out to the relays.
 
 ## 3. Capabilities
 
@@ -79,16 +100,18 @@ The `limits` values are in `docs/api-contract.md`.
 - `mainnet` and `signet` are in-memory simulations too.
 - There is no official runner for the Core C-xx tests; this project's integration tests cover them, which is not a claim of official conformance.
 - No Taproot, multisignature or delegation. `psbt.combine` returns `PSBT_CONFLICT` for conflicting Taproot signature fields without verifying them.
+- REMOTE: an event that a relay refuses as rate-limited three times is given up, and so is one refused for another reason, or one whose connection was lost or closed before the relay took it; its message is lost, and the Client retries the request (REMOTE §8). While a relay limits a connection, that pairing's messages through it are late by 30 seconds or more. `remote.paired` refused as rate-limited makes the pairing fail, because the 10 seconds for it pass first. A message of many parts takes one answer of the relay per part longer. A Client with several relays can receive a message twice when all of them were late by more than 30 seconds, because the events signed again have other ids. Relays that limit writes to a few events per minute do not suit messages of many parts.
+- REMOTE: the Provider side only. A host cannot change the relays of an existing pairing (`remote.relaysChanged` is not sent). Pairings that stay unused are not ended, and `session.expired` is not sent. `wake_url` and the rest of MOBILE are not implemented. There is no REMOTE conformance runner; this project's tests cover the Provider tests R-03, R-05 to R-12, R-14, R-15 and R-18, and the others are Client tests.
 
 ## 6. Java Provider SDK
 
-Kept consistent with `input/requirements.md` §5 to §8. Version 0.2.1. The Java SDK is a JNI binding of the library above: every protocol behavior, value and limit in sections 2 to 5 applies unchanged.
+Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java SDK is a JNI binding of the library above: every protocol behavior, value and limit in sections 2 to 5 applies unchanged.
 
 ### 6.1 Deliverables
 
 | Deliverable | Description |
 |---|---|
-| Java library `pwc-provider-java` | JPMS module and package `org.bitcoinpurity.pwc.provider`: Provider, LOCAL server, prompts, backend interface, in-memory backend. No dependencies. The published jar contains the native library `pwc_provider_jni` for linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64; a local build contains that of the build platform |
+| Java library `pwc-provider-java` | JPMS module and package `org.bitcoinpurity.pwc.provider`: Provider, LOCAL server, REMOTE server, prompts, backend interface, in-memory backend. No dependencies. The published jar contains the native library `pwc_provider_jni` for linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64; a local build contains that of the build platform |
 | Maven artifact | `org.bitcoinpurity.pwc:pwc-provider-java` on GitHub Packages (`https://maven.pkg.github.com/BitcoinPurity/pwc-spec`), published by CI from a tag `pwc-provider-java-v<version>` |
 | JNI crate `pwc-provider-jni` | `pwc-provider-java/native/`, a `cdylib` over `pwc-provider/` |
 | Demo program | `org.bitcoinpurity.pwc.provider.demo.Main`, with the options of the Rust demo binary; `./gradlew run` or the `installDist` start script |
@@ -98,10 +121,11 @@ Kept consistent with `input/requirements.md` §5 to §8. Version 0.2.1. The Java
 - **Provider**: created from a `WalletBackend`, a `Config` and a `PromptHandler`, or restored from a snapshot. `saveState`, `pairedClients`, `grants`, `revokeGrant`, `unpairClient` and `notify` behave as their Rust counterparts.
 - **Config**: `Config.defaults()` returns the Rust `Config::default()` values, read from the native library; a builder changes single fields.
 - **LOCAL server**: `LocalServer.start` binds the endpoint as in section 2.1 and serves in the background; `close` stops accepting and removes the socket file. Connections already open keep running until the Client closes them, as in Rust.
+- **REMOTE server**: `RemoteServer.start` serves the Provider's REMOTE pairings as in section 2.6; `pair` takes a pairing URI, blocks while the User decides, and returns the `PairedClient` or throws a `RemoteException` that tells why not. `close` closes the relay connections and ends the calls of `pair` that are waiting; the pairings stay in the Provider's state.
 - **Prompts**: each prompt reaches the `PromptHandler` on one dedicated thread, in order. The handler may answer at once or later, from any thread. `isWithdrawn()` tells whether the Provider withdrew it. A prompt that is never answered is refused when it is garbage-collected; a handler that throws refuses its prompt.
 - **Java backend**: a host implements `WalletBackend` in Java with Java types, byte arrays and hex strings. An exception thrown by a backend method that can fail becomes the request's error: `PwcException` keeps its code, message, details and `retryable`; any other exception gives `INTERNAL_ERROR`. A method that cannot fail in the Rust trait (`wallets`, `account`, `addresses`, `ownsScript`, `isUnspent`, `feeEstimate`, `ownedOutput`) is treated as returning nothing when it throws, and the exception is printed.
 - **In-memory backend**: `MemoryBackend.demo()` and all the simulation controls of section 2.3. It implements `WalletBackend`, so a host can wrap it; passed to a Provider directly, it is used without Java callbacks.
-- **Resources**: `Provider`, `LocalServer` and `MemoryBackend` are `AutoCloseable`; native memory is also released when they are garbage-collected.
+- **Resources**: `Provider`, `LocalServer`, `RemoteServer` and `MemoryBackend` are `AutoCloseable`; native memory is also released when they are garbage-collected.
 
 ### 6.3 Requirements on the host
 

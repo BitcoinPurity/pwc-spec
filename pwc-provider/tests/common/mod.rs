@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod probe;
+pub mod remote;
 pub mod schema;
 
 use std::path::PathBuf;
