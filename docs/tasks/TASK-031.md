@@ -23,3 +23,4 @@ Signing every event when it is sent would give it another id on each relay, and 
 ## Acceptance criteria
 
 - `input/requirements.md` §9.4, the item on an event sent again after a pause
+- Against relay.damus.io, through relay.primal.net for the Provider, 12 requests 0.1 seconds apart: all 12 answers arrived, 4 at once and then 2 after each pause of 30 seconds, the last after 121 seconds. The relay refused one event in each round as rate-limited, none as expired, and did not ban the address
