@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use jni::objects::{GlobalRef, JObject, JValue};
 use jni::JNIEnv;
-use pwc_provider::prompt::{GrantChoice, PeerInfo, Prompt, Requester};
+use pwc_provider::prompt::{GrantChoice, PeerInfo, Prompt, RemotePeer, Requester};
 use pwc_provider::provider::PromptReceiver;
 use pwc_provider::types::{GrantConstraints, PositiveSats};
 use tokio::sync::oneshot;
@@ -75,15 +75,31 @@ pub fn peer<'l>(env: &mut JNIEnv<'l>, p: &PeerInfo) -> Result<JObject<'l>> {
     )
 }
 
+/// The Client of a REMOTE pairing, or null for a LOCAL one.
+pub fn remote_peer<'l>(env: &mut JNIEnv<'l>, p: Option<&RemotePeer>) -> Result<JObject<'l>> {
+    let Some(p) = p else {
+        return Ok(JObject::null());
+    };
+    let key = string(env, &p.client_key)?;
+    let relays = strings(env, &p.relays)?;
+    new(
+        env,
+        "RemotePeer",
+        &format!("({STRING}{LIST})V"),
+        &[(&key).into(), (&relays).into()],
+    )
+}
+
 fn requester<'l>(env: &mut JNIEnv<'l>, r: &Requester) -> Result<JObject<'l>> {
     let id = string(env, r.client_id.as_str())?;
     let name = string(env, r.claimed_name.as_str())?;
     let p = peer(env, &r.peer)?;
+    let remote = remote_peer(env, r.remote.as_ref())?;
     new(
         env,
         "Requester",
-        &format!("({STRING}{STRING}L{PKG}PeerInfo;)V"),
-        &[(&id).into(), (&name).into(), (&p).into()],
+        &format!("({STRING}{STRING}L{PKG}PeerInfo;L{PKG}RemotePeer;)V"),
+        &[(&id).into(), (&name).into(), (&p).into(), (&remote).into()],
     )
 }
 
@@ -119,6 +135,24 @@ fn prompt_to_java<'l>(env: &mut JNIEnv<'l>, prompt: Prompt) -> Result<JObject<'l
                 &[(&name).into(), (&description).into(), (&code).into(), (&p).into()],
             )?;
             ("PairingPrompt", "PairingRequest", request, Reply::Bool(reply))
+        }
+        Prompt::RemotePairing { request: r, reply } => {
+            let name = string(env, r.claimed_name.as_str())?;
+            let relays = strings(env, &r.relays)?;
+            let sas = string(env, &r.sas)?;
+            let key = string(env, &r.client_key)?;
+            let request = new(
+                env,
+                "RemotePairingRequest",
+                &format!("({STRING}{LIST}{STRING}{STRING})V"),
+                &[(&name).into(), (&relays).into(), (&sas).into(), (&key).into()],
+            )?;
+            (
+                "RemotePairingPrompt",
+                "RemotePairingRequest",
+                request,
+                Reply::Bool(reply),
+            )
         }
         Prompt::Permissions { request: r, reply } => {
             let req = requester(env, &r.requester)?;

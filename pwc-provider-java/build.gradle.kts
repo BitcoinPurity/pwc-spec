@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "org.bitcoinpurity.pwc"
-version = "0.2.1"
+version = "0.3.0"
 
 java {
     toolchain {
@@ -60,12 +60,25 @@ tasks.processResources {
     }
 }
 
+val peerFile = "../pwc-provider/target/debug/examples/remote_peer" + if (os == "windows") ".exe" else ""
+
+val cargoBuildPeer by tasks.registering(Exec::class) {
+    description = "Builds the relay and REMOTE Client that the tests pair with."
+    workingDir = file("../pwc-provider")
+    commandLine(System.getenv("CARGO") ?: "cargo", "build", "--locked", "--example", "remote_peer")
+    inputs.files(fileTree("../pwc-provider/src"), fileTree("../pwc-provider/examples"))
+    inputs.files(fileTree("../pwc-provider/tests/common"), "../pwc-provider/Cargo.toml", "../pwc-provider/Cargo.lock")
+    outputs.file(peerFile)
+}
+
 val nativeAccess = "--enable-native-access=ALL-UNNAMED"
 
 tasks.test {
     useJUnitPlatform()
     jvmArgs(nativeAccess)
+    dependsOn(cargoBuildPeer)
     systemProperty("pwc.testkit", file("../pwc-testkit").absolutePath)
+    systemProperty("pwc.remotePeer", file(peerFile).absolutePath)
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -88,7 +101,7 @@ publishing {
             from(components["java"])
             pom {
                 name = "PWC Provider SDK for Java"
-                description = "The Rust PWC Provider (Core v0.2.1 over LOCAL v0.1.0) for Java host wallets, through JNI"
+                description = "The Rust PWC Provider (Core v0.2.1 over LOCAL v0.1.0 and REMOTE v0.1.0) for Java host wallets, through JNI"
                 url = "https://github.com/BitcoinPurity/pwc-spec"
                 licenses {
                     license {

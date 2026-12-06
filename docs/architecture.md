@@ -23,10 +23,15 @@ pwc-provider/
 │   │   ├── operations.rs Operation states, idempotency records, reservations
 │   │   └── handlers.rs check 10 of each method
 │   ├── local.rs        LOCAL transport: frames, JSON-RPC, handshake, generic over the stream
-│   └── local/
-│       ├── unix.rs     endpoint directory and AF_UNIX socket, peer check through SO_PEERCRED
-│       └── windows.rs  named pipe with first-instance flag and DACL, peer check through the process token
-└── tests/              integration tests over the Unix socket
+│   ├── local/
+│   │   ├── unix.rs     endpoint directory and AF_UNIX socket, peer check through SO_PEERCRED
+│   │   └── windows.rs  named pipe with first-instance flag and DACL, peer check through the process token
+│   ├── remote.rs       REMOTE transport: pairing URI, SAS, events, replay protection, parts, remote.* methods
+│   └── remote/
+│       └── relay.rs    one WebSocket connection to a relay: NIP-01 messages, NIP-42, reconnection
+├── examples/
+│   └── remote_peer.rs  the relay and the REMOTE Client of the tests as a program
+└── tests/              integration tests over the Unix socket, and over a relay inside the tests
 ```
 
 ## 2. Layers
@@ -36,12 +41,15 @@ Host wallet / demo binary
    │  Prompt channel (approval)   save_state / with_state   notify(BackendEvent)
    ▼
 local.rs ──frames, handshake──► Provider (order of checks, grants, Operations, idempotency, reservations, events)
-                                   │
-                                   ▼
-                             WalletBackend trait ◄── MemoryBackend
+remote.rs ─events, pairing────►    │
+   │                               ▼
+   ▼                         WalletBackend trait ◄── MemoryBackend
+remote/relay.rs ──WebSocket──► relays
 ```
 
 - **local.rs** handles only the transport: endpoint, peer user, frames, the JSON-RPC envelope, the `local.*` methods and time limits. The `Endpoint` keeps the `provider_id` it was bound with and gives it to each connection for `local.hello`. After authentication it passes Core methods to `Provider::handle`.
+- **remote.rs** handles the REMOTE transport. `Remote::pair` parses the URI, asks the User, sends `remote.paired` and registers the Client. Each pairing then runs as one task: it verifies, decrypts and deduplicates incoming events, puts parts together, answers the `remote.*` methods itself and passes Core methods to `Provider::handle`; responses and events of its session go out encrypted and signed, split when large. The JSON-RPC parsing and error envelope are those of `local.rs`.
+- **remote/relay.rs** keeps one WebSocket to one relay for one pairing. It publishes that pairing's events and, on a relay the Provider listens on, subscribes for kind 27180 events to the pairing's key. It verifies nothing; `remote.rs` does. It tells `remote.rs` when the relay has the subscription (`EOSE`) and when it accepted an event (`OK` true), which `Remote::pair` waits for, and it keeps the last events until the relay answered them, so that a connection is not closed over an event the relay has not handled. `remote.rs` signs an event once for all relays and gives each connection the payload too, with a flag that the connections share and set when a relay accepted the event; a connection that sends an event more than 30 seconds late drops it when the flag is set and signs it again otherwise. It sends one event at a time, the next after the relay's answer to the one before or after 2 seconds. When the relay refuses an event as rate-limited, the connection takes nothing from its queue for 30 seconds, then sends the refused events again one at a time, and only then the queued ones; a second refusal doubles the pause and a third gives the event up.
 - **Provider** is transport-independent and owns the Core semantics: order of checks, grants, the Operation state machine, idempotency, reservations, pagination cursors, event fan-out and the approval flow.
 - **WalletBackend** owns wallet data and keys: wallet and account inventory, balances, addresses, UTXOs, history, output ownership, coin selection and PSBT construction, signing, broadcast and message signing.
 
@@ -71,11 +79,13 @@ A successful request writes its idempotency record. A request that fails with a 
 | Prompt | Reply |
 |---|---|
 | `Pairing` | `bool` |
+| `RemotePairing` | `bool` |
 | `Permissions` | `Option<GrantChoice>`; `None` refuses |
 | `SignPsbt` | `bool` |
 | `SignMessage` | `bool` |
 
 - A host that drops the reply refuses the request.
+- `RemotePairing` comes from `Remote::pair`, which waits for the reply or `pairing_timeout`; dropping that call withdraws the prompt.
 - The Provider withdraws a prompt by dropping its receiving end (connection closed, canceled, expired, grant revoked). The host can observe this with `reply.is_closed()`.
 - The Provider narrows the User's grant choice: scopes are intersected with the request, expiry and constraints are never looser than requested, and resources never exceed those requested when the request listed any.
 
@@ -91,6 +101,8 @@ Each Operation awaiting approval has a task that waits for the first of: the Use
 - The locks are those of `parking_lot`, which a panic does not poison.
 - Each connection has a bounded output channel and a writer task. Responses use `send().await`; events use `try_send`, and a full channel closes that connection (LOCAL §8).
 - A pending pairing prompt runs in its own task, which the connection aborts when it closes; aborting drops the reply's receiver and so withdraws the prompt.
+- A REMOTE pairing is a session like a LOCAL connection: an output channel the Provider sends events into, and a kill signal that `unpair_client` raises. Its task owns the session and removes it when it ends. Its requests run with `spawn_blocking` in a `JoinSet`, at most 16 at a time; a full output channel drops the event instead of ending the pairing.
+- Dropping the `Remote` aborts the pairing tasks. Each relay task then sees its channel closed, closes its WebSocket and ends.
 
 ## 6. State snapshot
 
@@ -99,6 +111,8 @@ The persistent part of the state serializes to a JSON snapshot:
 ```text
 Snapshot { version: 1, cursor_key, clients, grants, operations, idempotency, reservations }
 ```
+
+A Client of a REMOTE pairing also has `remote` (the Client's transport key and relays) and a record with the pairing's transport private key, its `session_id` and the Provider's relays. These fields are absent for LOCAL Clients, so the version stays 1 and older snapshots load.
 
 Not included: live sessions, rate-limit counters and waiting tasks. All times are UTC timestamps and compare normally after loading.
 
@@ -115,6 +129,10 @@ Not included: live sessions, rate-limit counters and waiting tasks. All times ar
 | getrandom | Randomness for secrets, nonces and identifiers |
 | time | RFC 3339 timestamps |
 | libc | `geteuid` |
+| nostr 0.45 | REMOTE: events, Schnorr signatures, NIP-44 version 2, NIP-42 authentication events. It brings secp256k1 0.30 next to the 0.29 of bitcoin |
+| tokio-tungstenite 0.30, futures-util | REMOTE: WebSocket connections to relays |
+| rustls 0.23 (ring), webpki-roots | REMOTE: TLS to relays, with the Mozilla root certificates |
+| percent-encoding | REMOTE: the pairing URI |
 | jsonschema, tempfile (tests only) | Validating output against the strict schema; temporary endpoint directories |
 
 ## 8. Java Provider SDK
@@ -129,17 +147,17 @@ pwc-provider-java/
 │       ├── lib.rs             JNI_OnLoad, the shared runtime, error and panic mapping, Config
 │       ├── convert.rs         Java values to Rust values and back; the class cache
 │       ├── records.rs         backend records in both directions
-│       ├── provider.rs        native methods of Provider, LocalServer and Prompt
+│       ├── provider.rs        native methods of Provider, LocalServer, RemoteServer and Prompt
 │       ├── memory.rs          native methods of MemoryBackend
 │       ├── backend.rs         JavaBackend: WalletBackend over a Java object
 │       └── prompts.rs         the prompt thread and reply handles
 └── src/main/java/org/bitcoinpurity/pwc/provider/
     ├── Native.java            every native method; loads the library from the jar
     ├── NativeHandle.java      owns a native pointer; frees it on close or by a Cleaner
-    ├── Provider.java, Config.java, Limits.java, RateLimit.java, LocalServer.java
-    ├── Prompt.java and its four subclasses, PromptHandler.java, request records
+    ├── Provider.java, Config.java, Limits.java, RateLimit.java, LocalServer.java, RemoteServer.java
+    ├── Prompt.java and its five subclasses, PromptHandler.java, request records
     ├── WalletBackend.java, MemoryBackend.java, backend records and enums, BackendEvent.java
-    ├── ErrorCode.java, PwcException.java, StateException.java, EndpointException.java
+    ├── ErrorCode.java, PwcException.java, StateException.java, EndpointException.java, RemoteException.java
     └── demo/Main.java         demo program
 ```
 
@@ -147,12 +165,12 @@ pwc-provider-java/
 
 ```text
 Java host wallet
-   │ Provider, LocalServer, MemoryBackend       ▲ PromptHandler.onPrompt     ▲ WalletBackend calls
+   │ Provider, the servers, MemoryBackend       ▲ PromptHandler.onPrompt     ▲ WalletBackend calls
    ▼                                            │                            │
 Native.java ──JNI──► pwc-provider-jni ──────────┴── prompt thread            JavaBackend
                           │                                                  ▲
                           ▼                                                  │
-                     pwc-provider: Provider, local::bind/serve ──────────────┘ (or MemoryBackend directly)
+                     pwc-provider: Provider, local::serve, remote::start ────┘ (or MemoryBackend directly)
 ```
 
 - All native methods are static methods of `Native`. Java objects that own native memory hold a `NativeHandle`: a pointer to a `Box` on the Rust side, freed exactly once by `close()` or by a `Cleaner`.
@@ -161,6 +179,7 @@ Native.java ──JNI──► pwc-provider-jni ──────────�
 - `JavaBackend` attaches the calling tokio thread to the JVM as a daemon thread and runs each call inside a JNI local frame, so references do not accumulate on long-lived threads.
 - A dedicated thread, attached as a daemon, receives from the `PromptReceiver` and calls the Java dispatcher with a `Prompt` object. The object holds a reply handle: a `Box` with the `oneshot::Sender`. Answering takes the sender out and sends; freeing the handle without an answer drops the sender, which refuses the prompt. `isWithdrawn` is `Sender::is_closed`.
 - `LocalServer.start` calls `local::bind` and spawns `local::serve`. `close` aborts that task and waits until it has ended, so the socket file is gone when `close` returns.
+- `RemoteServer.start` calls `remote::start` and keeps the `Remote` in an `Arc`. `pair` blocks its Java thread on the runtime until `Remote::pair` ends or the server is closed; the prompt reaches the handler on the prompt thread meanwhile. `close` drops the handle, which wakes the waiting calls of `pair`; the `Remote` is dropped when the last of them has returned.
 - Rust panics never cross the boundary: each native function catches them and throws `IllegalStateException`.
 - Classes are looked up through the class loader of `Native`, remembered at `JNI_OnLoad`, so that threads started by Rust find the SDK classes under any class loader.
 - `Native` first calls `System.loadLibrary("pwc_provider_jni")`; when the library is not on `java.library.path` it extracts `native/<os>-<arch>/<library>` from the jar to a temporary file.
@@ -194,10 +213,11 @@ Native.java ──JNI──► pwc-provider-jni ──────────�
 | `jni` 0.21.1 | JNI functions and calls into the JVM |
 | `pwc-provider`, tokio, bitcoin, serde_json, time | As in section 7 |
 | JUnit 5, Jackson (tests only) | Tests and the test LOCAL Client |
+| `remote_peer` of `pwc-provider/` (tests only) | The relay and the REMOTE Client the tests pair with; Gradle builds it with cargo before the tests |
 
 ### 8.5 Build and distribution
 
-- `./gradlew build` builds this platform's library with cargo. `-PnativeLibs=<dir>` instead takes prebuilt libraries laid out as `<os>-<arch>/<library>`.
+- `./gradlew build` builds this platform's library with cargo and, for the tests, `remote_peer` of `pwc-provider/`. `-PnativeLibs=<dir>` instead takes prebuilt libraries laid out as `<os>-<arch>/<library>`.
 - CI (`.github/workflows/ci.yml`):
   - The `java-sdk` matrix runs `ci/build.sh <platform>` on the four platforms. Each job builds, tests and uploads its library with `actions/upload-artifact`; run steps get no Buildkite agent token, so `buildkite-agent` cannot be called from them.
   - `java-sdk-jar` downloads the four libraries and runs `ci/assemble.sh`, which checks that the jar has `module-info.class` and all four libraries.

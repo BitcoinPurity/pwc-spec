@@ -115,7 +115,7 @@ async fn read_frame<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Read {
     }
 }
 
-enum Parsed {
+pub(crate) enum Parsed {
     ParseError,
     Invalid(Value),
     Notification,
@@ -133,7 +133,7 @@ fn valid_id(id: &Value) -> bool {
     }
 }
 
-fn parse(line: &[u8]) -> Parsed {
+pub(crate) fn parse(line: &[u8]) -> Parsed {
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
         return Parsed::ParseError;
     };
@@ -162,14 +162,14 @@ fn frame(v: Value) -> Outbound {
     Outbound::Frame(bytes)
 }
 
-fn response(id: &Value, result: Result<Value, PwcError>) -> Outbound {
+pub(crate) fn response(id: &Value, result: Result<Value, PwcError>) -> Outbound {
     frame(match result {
         Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
         Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": 1000, "message": e.message, "data": e}}),
     })
 }
 
-fn rpc_error(id: &Value, code: i32, message: &str) -> Outbound {
+pub(crate) fn rpc_error(id: &Value, code: i32, message: &str) -> Outbound {
     frame(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}))
 }
 
@@ -193,7 +193,7 @@ struct PairParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EmptyParams {}
+pub(crate) struct EmptyParams {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -203,7 +203,7 @@ struct AuthenticateParams {
     client_proof: Hex,
 }
 
-fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, PwcError> {
+pub(crate) fn params<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, PwcError> {
     serde_json::from_value(v).map_err(|e| err(ErrorCode::InvalidArgument, e.to_string()))
 }
 

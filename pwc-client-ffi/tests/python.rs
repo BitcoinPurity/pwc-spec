@@ -55,7 +55,10 @@ async fn python_module_works_against_the_provider() {
         while let Some(prompt) = prompts.recv().await {
             tokio::time::sleep(Duration::from_millis(200)).await;
             match prompt {
-                Prompt::Pairing { reply, .. } | Prompt::SignPsbt { reply, .. } | Prompt::SignMessage { reply, .. } => {
+                Prompt::Pairing { reply, .. }
+                | Prompt::RemotePairing { reply, .. }
+                | Prompt::SignPsbt { reply, .. }
+                | Prompt::SignMessage { reply, .. } => {
                     let _ = reply.send(true);
                 }
                 Prompt::Permissions { request, reply } => {

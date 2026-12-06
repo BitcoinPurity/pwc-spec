@@ -89,6 +89,14 @@ final class Native {
 
     static native void serverClose(long server);
 
+    // REMOTE transport
+
+    static native long remoteStart(long provider, String providerId, List<String> relays) throws RemoteException;
+
+    static native PairedClient remotePair(long remote, String uri) throws RemoteException;
+
+    static native void remoteClose(long remote);
+
     // Prompts
 
     static native boolean promptIsWithdrawn(long prompt);
