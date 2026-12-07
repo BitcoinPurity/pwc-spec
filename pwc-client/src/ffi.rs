@@ -3,12 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::RemotePairingStore;
 use serde_json::Value;
 
-use crate::{
-    Client, Credential, Endpoint, Error, EventStream, FileCredentialStore, FileRemotePairingStore, PairParams,
-    RemoteOffer, RemotePairing,
-};
+use crate::{Client, Credential, Endpoint, Error, EventStream, FileCredentialStore, PairParams};
 
 // JSON crosses the boundary as text; `uniffi.toml` turns it into the language's own objects.
 uniffi::custom_type!(Value, String, {
@@ -81,74 +79,8 @@ pub fn file_credential_store(dir: String) -> Arc<dyn CredentialStore> {
     Arc::new(FileCredentialStore::new(dir))
 }
 
-/// `crate::RemotePairingStore` for implementations in another language, which take owned values.
-#[uniffi::export(with_foreign)]
-pub trait RemotePairingStore: Send + Sync {
-    fn load(&self, provider_id: String) -> Result<Option<RemotePairing>, Error>;
-    /// Replaces any pairing stored for `pairing.provider_id`.
-    fn save(&self, pairing: RemotePairing) -> Result<(), Error>;
-    fn delete(&self, provider_id: String) -> Result<(), Error>;
-}
-
-struct ForeignPairings(Arc<dyn RemotePairingStore>);
-
-impl crate::RemotePairingStore for ForeignPairings {
-    fn load(&self, provider_id: &str) -> Result<Option<RemotePairing>, Error> {
-        self.0.load(provider_id.to_string())
-    }
-
-    fn save(&self, pairing: &RemotePairing) -> Result<(), Error> {
-        self.0.save(pairing.clone())
-    }
-
-    fn delete(&self, provider_id: &str) -> Result<(), Error> {
-        self.0.delete(provider_id.to_string())
-    }
-}
-
-impl RemotePairingStore for FileRemotePairingStore {
-    fn load(&self, provider_id: String) -> Result<Option<RemotePairing>, Error> {
-        crate::RemotePairingStore::load(self, &provider_id)
-    }
-
-    fn save(&self, pairing: RemotePairing) -> Result<(), Error> {
-        crate::RemotePairingStore::save(self, &pairing)
-    }
-
-    fn delete(&self, provider_id: String) -> Result<(), Error> {
-        crate::RemotePairingStore::delete(self, &provider_id)
-    }
-}
-
-/// A store that keeps each pairing in `<dir>/<provider_id>.remote.json`, readable by the current user only.
-#[uniffi::export]
-pub fn file_remote_pairing_store(dir: String) -> Arc<dyn RemotePairingStore> {
-    Arc::new(FileRemotePairingStore::new(dir))
-}
-
-#[uniffi::export(async_runtime = "tokio")]
-impl RemoteOffer {
-    /// See `RemoteOffer::open`.
-    #[uniffi::constructor(name = "open")]
-    pub async fn ffi_open(client_name: String, relays: Vec<String>) -> Result<RemoteOffer, Error> {
-        RemoteOffer::open(&client_name, relays).await
-    }
-
-    /// See `RemoteOffer::confirm`.
-    #[uniffi::method(name = "confirm")]
-    pub async fn ffi_confirm(&self, store: Arc<dyn RemotePairingStore>) -> Result<Arc<Client>, Error> {
-        self.confirm(Arc::new(ForeignPairings(store))).await.map(Arc::new)
-    }
-}
-
 #[uniffi::export(async_runtime = "tokio")]
 impl Client {
-    /// See `Client::connect_remote`.
-    #[uniffi::constructor(name = "connect_remote")]
-    pub async fn ffi_connect_remote(provider_id: String, store: Arc<dyn RemotePairingStore>) -> Result<Client, Error> {
-        Client::connect_remote(&provider_id, Arc::new(ForeignPairings(store))).await
-    }
-
     /// See `Client::connect`.
     #[uniffi::constructor(name = "connect")]
     pub async fn ffi_connect(endpoint: Endpoint, store: Arc<dyn CredentialStore>) -> Result<Client, Error> {
@@ -169,5 +101,87 @@ impl Client {
     #[uniffi::method(name = "subscribe_events")]
     pub fn ffi_subscribe_events(&self) -> Arc<EventStream> {
         Arc::new(self.subscribe_events())
+    }
+}
+
+/// A one-use REMOTE pairing invitation for language bindings.
+#[derive(uniffi::Object)]
+pub struct RemoteInvitation {
+    uri: String,
+    pending: std::sync::Mutex<Option<crate::RemotePairing>>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemoteInvitation {
+    #[uniffi::constructor]
+    pub async fn start(name: String, relays: Vec<String>) -> Result<Self, Error> {
+        let pairing = crate::RemotePairing::start(&name, &relays).await?;
+        Ok(Self {
+            uri: pairing.uri().to_owned(),
+            pending: Some(pairing).into(),
+        })
+    }
+
+    pub fn uri(&self) -> String {
+        self.uri.clone()
+    }
+
+    pub async fn wait(&self) -> Result<Arc<RemoteComparison>, Error> {
+        let pairing = self.pending.lock().unwrap().take().ok_or(Error::ConnectionClosed)?;
+        let pending = pairing.wait().await?;
+        Ok(Arc::new(RemoteComparison {
+            sas: pending.sas().to_owned(),
+            pending: Some(pending).into(),
+        }))
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct RemoteComparison {
+    sas: String,
+    pending: std::sync::Mutex<Option<crate::RemoteConfirmation>>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemoteComparison {
+    pub fn sas(&self) -> String {
+        self.sas.clone()
+    }
+
+    pub async fn confirm_persisted(
+        &self,
+        matches: bool,
+        store: Arc<crate::RemotePairingStore>,
+    ) -> Result<Arc<Client>, Error> {
+        let pending = self.pending.lock().unwrap().take().ok_or(Error::ConnectionClosed)?;
+        pending.confirm_persisted(matches, &store).map(Arc::new)
+    }
+
+    pub async fn confirm(&self, matches: bool) -> Result<Arc<Client>, Error> {
+        let pending = self.pending.lock().unwrap().take().ok_or(Error::ConnectionClosed)?;
+        pending.confirm(matches).map(Arc::new)
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemotePairingStore {
+    #[uniffi::constructor(name = "new")]
+    pub fn ffi_new(directory: String, wrapping_key: Vec<u8>) -> Result<Self, Error> {
+        let key = zeroize::Zeroizing::new(wrapping_key);
+        let key = key
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::Protocol("expected 32-byte wrapping key".into()))?;
+        Ok(Self::new(directory, key))
+    }
+
+    #[uniffi::method(name = "restore")]
+    pub async fn ffi_restore(&self) -> Result<Arc<Client>, Error> {
+        self.restore().await.map(Arc::new)
+    }
+
+    #[uniffi::method(name = "forget")]
+    pub fn ffi_forget(&self) -> Result<(), Error> {
+        self.forget()
     }
 }

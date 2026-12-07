@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 const BASE: &str = "https://purity-wallet-connect.invalid/schema/";
 const CORE_STRICT: &str = "pwc-core-0.2.1.strict.schema.json";
 const LOCAL: &str = "pwc-transport-local-0.1.0.schema.json";
-const REMOTE: &str = "pwc-transport-remote-0.1.0.schema.json";
 
 fn load(name: &str) -> Value {
     let path = format!("{}/../pwc-schema/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -16,7 +15,7 @@ fn load(name: &str) -> Value {
 fn schemas() -> &'static Vec<(String, Value)> {
     static SCHEMAS: OnceLock<Vec<(String, Value)>> = OnceLock::new();
     SCHEMAS.get_or_init(|| {
-        ["pwc-core-0.2.1.schema.json", CORE_STRICT, LOCAL, REMOTE]
+        ["pwc-core-0.2.1.schema.json", CORE_STRICT, LOCAL]
             .iter()
             .map(|n| (format!("{BASE}{n}"), load(n)))
             .collect()
@@ -69,9 +68,4 @@ pub fn core(def: &str, instance: &Value) -> Result<(), String> {
 /// Validates `instance` against a `$defs` entry of the LOCAL transport schema.
 pub fn local(def: &str, instance: &Value) -> Result<(), String> {
     check(LOCAL, def, instance)
-}
-
-/// Validates `instance` against a `$defs` entry of the REMOTE transport schema.
-pub fn remote(def: &str, instance: &Value) -> Result<(), String> {
-    check(REMOTE, def, instance)
 }

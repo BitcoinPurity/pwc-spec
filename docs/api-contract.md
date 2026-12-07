@@ -322,9 +322,9 @@ Enums: `WalletKind`, `WalletState`, `ScriptType`, `MessageFormat` (`BIP322_SIMPL
 
 `java --enable-native-access=ALL-UNNAMED -cp <classpath> org.bitcoinpurity.pwc.provider.demo.Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...`, with the behavior of section 2.4 of the product specification, including pairing URIs on standard input. `./gradlew run --args="--approve auto"` runs it; `./gradlew installDist` writes the start script `build/install/pwc-provider-java/bin/pwc-provider-java`, which uses `JAVA_HOME`.
 
-# PWC LOCAL Client (Rust)
+# PWC Client (Rust)
 
-This section states the public interface of `pwc-client` and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.1.0-EN.md`, `specs/PWC-Transport-Remote-v0.1.0-EN.md` and `pwc-schema/`, and are not repeated here. Sections 1, 2 and 6 are about LOCAL; section 7 is about REMOTE; sections 3 to 5 hold for both.
+This section states the public interface of `pwc-client` and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.1.0-EN.md` and `pwc-schema/`, and are not repeated here.
 
 ## 1. Discovery and handshake
 
@@ -339,6 +339,16 @@ This section states the public interface of `pwc-client` and the values it choos
 | Authenticate | `Connection::authenticate(&Credential) -> Result<Client>` | One attempt per connection |
 
 `Connection::open` fails with `Protocol` if the Provider chooses another protocol, sends a malformed `server_nonce`, or reports a `provider_id` different from the socket's file name.
+
+### REMOTE pairing
+
+Call `RemotePairing::start(name, &relays).await` and show `uri()` as a link or QR code. The Client subscribes before returning the URI. The invitation expires after ten minutes. Call `wait().await` to receive the first authenticated pairing offer echoing the secret. Display its six-digit `sas()` and ask the user whether the wallet shows the same digits. Pass that decision to `confirm(matches)`. A mismatch discards the key. Ask the user to remove that pairing in the wallet.
+
+The returned `Client` supports the same Core calls and event streams as LOCAL. Use `remote_ping()` for availability, `remote_update_relays(urls)` to replace the Client’s relays, and `unpair()` to revoke the pairing. The Client follows authenticated `remote.relaysChanged` notifications. Relay connections reconnect automatically. After an outage, re-query authoritative state and reuse the original idempotency key for any retried action. A request unanswered after 30 seconds returns `Error::Pwc` with code `ProviderUnavailable`.
+
+For an in-memory session use `confirm(matches)`. To resume across application launches, create a `RemotePairingStore::new(directory, &wrapping_key)` and call `confirm_persisted(matches, &store)` on the confirmation. Use a dedicated directory under the application's private data directory for each pairing. Generate a separate random 32-byte wrapping key per pairing and retain it in the platform's secure key store. Losing it requires pairing again. The library encrypts and authenticates the entire record with AES-256-GCM, writes it atomically with owner-only permissions, and takes an exclusive lock while the pairing is open.
+
+After restarting, reopen the store with the same key and call `store.restore().await`. It subscribes on the saved relays, uses the original transport key and pinned wallet key, and verifies the wallet's `client_id` and `session_id`. Ordinary close preserves the record. A successful `unpair()` deletes the saved transport key and closes the session. If the wallet was independently unpaired or permanently lost, close the Client and use `store.forget()` to delete local credentials. This offline operation only affects this device. After successful deletion, the application can also remove that pairing’s wrapping key from its keychain to protect any older backups. The UniFFI interface exposes the same store, confirmation, restore and forget operations. The relay list accepts up to eight secure WebSocket URLs, with plain WebSocket allowed on loopback for development.
 
 ## 2. Credential store
 
@@ -414,8 +424,6 @@ An accessor returns `Pwc(error)` for an Operation in state `rejected`, `expired`
 | All pages | `list_all_addresses`, `list_all_utxos`, `list_all_transactions` `(account_id)` | Default page size; `CURSOR_EXPIRED` is returned to the caller |
 | Close | `close()` | Later requests fail with `ConnectionClosed` |
 
-Over REMOTE, `wait_operation` asks every 5 seconds instead of every second.
-
 ## 5. Errors
 
 | `Error` | Meaning |
@@ -433,8 +441,6 @@ Over REMOTE, `wait_operation` asks every 5 seconds instead of every second.
 
 `ErrorCode` has the 36 codes of Core §10 and `Other(String)` for any other code.
 
-REMOTE uses the same variants; section 7.5 says when.
-
 ## 6. Choices left open by the specifications
 
 | Open point | Choice | Reference |
@@ -449,86 +455,6 @@ REMOTE uses the same variants; section 7.5 says when.
 | Request time limit | None; `local.pair` waits for the User | LOCAL §5.3 |
 | Amounts in a result that are not canonical | The result is refused with `Protocol` | Core §3.2 |
 | Timestamps | Kept as text; not parsed | Core §3.2 |
-
-## 7. REMOTE transport
-
-### 7.1 Pairing
-
-| Item | Signature | Notes |
-|---|---|---|
-| Offer | `RemoteOffer::open(client_name, relays) -> Result<RemoteOffer>` | New transport key and 16-byte `secret`; returns when one of the relays has the subscription. `client_name`: 1 to 256 characters, no control characters |
-| URI | `RemoteOffer::uri() -> String` | `pwc-remote://<key>?v=1&secret=<hex>&relay=<url>…&name=<name>`, percent-encoded; valid for 10 minutes |
-| Answer | `RemoteOffer::wait() -> Result<RemoteAnswer>` | `RemoteAnswer { sas, provider_id, provider, pwc_version }`. Called again after an answer, it returns the same answer |
-| Confirm | `RemoteOffer::confirm(Arc<dyn RemotePairingStore>) -> Result<Client>` | Only after the User confirmed the SAS. Saves the pairing; `NotPaired` before `wait` returned an answer |
-| Discard | `RemoteOffer::discard()` | Ends the offer and a `wait` in progress; nothing is sent to the Provider |
-| SAS | `remote::sas(&client_key, &provider_key, &secret) -> String` | REMOTE §4.4; 6 decimal digits |
-
-Everything in a `RemoteAnswer` except `sas` is what the Provider says about itself, unverified. After an error of `wait`, after `confirm` and after `discard` the offer is over: its methods fail with `ConnectionClosed`.
-
-### 7.2 Pairing store
-
-```rust
-pub trait RemotePairingStore: Send + Sync {
-    fn load(&self, provider_id: &str) -> Result<Option<RemotePairing>, Error>;
-    fn save(&self, pairing: &RemotePairing) -> Result<(), Error>;   // replaces
-    fn delete(&self, provider_id: &str) -> Result<(), Error>;
-}
-```
-
-`RemotePairing { provider_id, client_id, session_id, transport_key, provider_key, relays, provider_relays, provider, pwc_version, max_message_bytes }`. `transport_key` is the Client's private key of this pairing, 64 hexadecimal characters, hidden in `Debug` output; `provider_key` is the Provider's public key; `relays` are those the Client listens on, `provider_relays` those it publishes to.
-
-| Item | Signature | Notes |
-|---|---|---|
-| File store | `FileRemotePairingStore::new(dir)` | `<dir>/<provider_id>.remote.json`, file 0600, directory 0700; may share the directory of a `FileCredentialStore` |
-
-The library saves the pairing in `confirm`, after `update_relays`, and when the Provider's relays change.
-
-### 7.3 A paired Client
-
-| Item | Signature | Notes |
-|---|---|---|
-| Connect | `Client::connect_remote(provider_id, Arc<dyn RemotePairingStore>) -> Result<Client>` | `NotPaired` without a stored pairing; `Protocol` if the stored pairing is malformed. Sends nothing |
-| Ping | `ping() -> Result<()>` | `remote.ping` |
-| Change relays | `update_relays(relays) -> Result<()>` | `remote.updateRelays`; on an error the Client keeps its relays |
-| Unpair | `unpair() -> Result<()>` | `remote.unpair`, then deletes the stored pairing and closes |
-| Close | `close()` | The pairing stays in the store |
-| Provider information | `hello() -> HelloInfo` | `protocol` is `pwc-remote/1`, `max_frame_bytes` is the Provider's `max_message_bytes`, `delegation` is `false` |
-
-Sections 3 and 4 hold unchanged. `client_id()` and `session_id()` give the values of `remote.paired`. Over LOCAL, `ping` and `update_relays` send the method and return the Provider's refusal.
-
-### 7.4 Relay lists
-
-A list given to `RemoteOffer::open` or `update_relays`, received in `remote.paired` or `remote.relaysChanged`, or loaded from a store, must hold 1 to 8 URLs, each `wss://` with a host (`ws://` only for `localhost`, `127.0.0.0/8` or `[::1]`). Duplicates are removed. Otherwise: `Protocol` for a list of the application or the store; a `remote.paired` with such a list ends the offer with `Protocol`; a `remote.relaysChanged` with such a list is ignored.
-
-### 7.5 Errors over REMOTE
-
-| Situation | `Error` |
-|---|---|
-| An invalid relay list or `client_name` | `Protocol` |
-| No relay of a list could be reached in 10 seconds | `Io` |
-| The pairing was refused in the wallet | `Pwc` with `USER_REJECTED` |
-| The offer is older than 10 minutes | `Pwc` with `OPERATION_EXPIRED` |
-| `confirm` before an answer; `connect_remote` without a stored pairing | `NotPaired` |
-| No response in 30 seconds | `Pwc` with `PROVIDER_UNAVAILABLE`, `retryable` true, generated by the library |
-| A request larger than the Provider's `max_message_bytes` | `FrameTooLarge`; nothing was sent |
-| A request after `close` or `unpair`; an offer that is over | `ConnectionClosed` |
-| The pairing store failed | The store's error |
-
-### 7.6 Choices left open by the specification
-
-| Open point | Choice | Reference |
-|---|---|---|
-| JSON-RPC `id` | Integers counted from a random 32-bit number shifted left by 16 bits, new for each `Client`, so that a response to a request of an earlier run is not taken for the response to a new one | REMOTE §5.4 |
-| Number of relays | At most 8 in a list | REMOTE §5.1 |
-| Which relays a request goes to | All of the Provider's, as one event with one id | REMOTE §5.2 |
-| When the first request is sent | Once one relay the Client listens on has the subscription | REMOTE §5.2 |
-| Largest message accepted from the Provider | 16777216 bytes; the parts of all incomplete messages together are held up to that size, and an incomplete message is dropped after 120 seconds | REMOTE §5.6 |
-| Pairing responses | The first `remote.paired` with the `secret` is pinned; later ones, and those with another `secret`, are ignored. A `remote.paired` in parts is not accepted | REMOTE §4.3 |
-| `remote.pairingRejected` | Ends the offer if it carries the `secret` and arrives before `remote.paired` | REMOTE §4.3 |
-| Polling interval of `wait_operation` | 5 seconds, or at once on the Operation's `operation.stateChanged` event | REMOTE §8 |
-| Reconnection to a relay | Without limit, with the pauses of the Provider's relay connection | REMOTE §5.2 |
-| Event buffer | As over LOCAL: 256 events per stream | Core §7 |
-| Notifications other than `pwc.event` and `remote.relaysChanged` | Ignored | REMOTE §6 |
 
 # Python binding of the Client (pwc-client-ffi)
 
@@ -547,12 +473,7 @@ The Python module `pwc_client` has the interface of the Client section above, wi
 | `EventStream::next().await` | `await stream.next()` |
 | `impl CredentialStore for T` | A subclass of `CredentialStore` with `load(provider_id)`, `save(credential)`, `delete(provider_id)` |
 | `FileCredentialStore::new(dir)` | `file_credential_store(dir)` |
-| `RemoteOffer::open(name, relays).await` | `await RemoteOffer.open(name, relays)` |
-| `offer.confirm(store).await` | `await offer.confirm(store)` |
-| `Client::connect_remote(provider_id, store)` | `await Client.connect_remote(provider_id, store)` |
-| `impl RemotePairingStore for T` | A subclass of `RemotePairingStore` with `load(provider_id)`, `save(pairing)`, `delete(provider_id)` |
-| `FileRemotePairingStore::new(dir)` | `file_remote_pairing_store(dir)` |
-| `Connection`, `client_proof`, `server_proof`, `remote::sas` | Not available |
+| `Connection`, `client_proof`, `server_proof` | Not available |
 
 Variants of `Error` and their values:
 

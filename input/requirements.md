@@ -198,7 +198,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 
 | Item | Decision |
 |---|---|
-| Location | `pwc-provider/src/remote.rs` and `src/remote/` |
+| Location | `pwc-provider/src/remote.rs` and the shared `pwc-relay/` crate |
 | Nostr | The `nostr` crate 0.45 for events, Schnorr signatures and NIP-44 version 2. No encryption code of our own |
 | Relay connections | `tokio-tungstenite` 0.30 over rustls with the `ring` provider and the `webpki-roots` certificates |
 | Host interface | `remote::start(provider, provider_id, relays)` returns a `Remote`; `Remote::pair(uri)` pairs from a scanned URI and returns the `PairedClient`; dropping the `Remote` stops the transport |
@@ -226,7 +226,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 
 ### 9.3 Out of scope
 
-- The Client side of REMOTE (`pwc-client`), and the tests R-01, R-02, R-04, R-13, R-16 and R-17, which are Client tests.
+The original Provider milestone excluded the Client side. The Rust Client now implements REMOTE, including the Client checks R-01, R-02, R-04, R-13, R-16 and R-17. The following items remain outside the Provider milestone.
 - `remote.relaysChanged`: a host cannot change the relays of an existing pairing.
 - Ending pairings that were unused for some time, and `session.expired`.
 - `wake_url`, the `return` parameter and everything else of MOBILE.
@@ -276,7 +276,7 @@ The library is the single implementation of the protocol logic. SDKs for other l
 
 - Language bindings and their packaging.
 - Automatic reconnection: after `ConnectionClosed` the application connects again and retries with the same idempotency key.
-- Windows named pipes; the BROWSER and MOBILE transports. (The REMOTE transport was out of scope here; it is added in the section "REMOTE transport in the Client".)
+- Windows named pipes; the REMOTE, BROWSER and MOBILE transports.
 - Typed functions for delegated principals (LOCAL §5.8); `request` can send them.
 - Operating-system credential stores (Keychain, Secret Service): the host implements `CredentialStore`.
 
@@ -322,56 +322,3 @@ Let Python applications import the Client. The binding is generated from `pwc-cl
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass in `pwc-client-ffi/`, and `pwc-client` passes the same with and without the feature `uniffi`.
 - `cargo test` in `pwc-client-ffi/` generates the Python module and runs a Python program against the Rust Provider of `pwc-provider/`: pair with a credential store written in Python, reconnect, obtain a grant, read the account, create, sign, finalize and broadcast a transaction, receive an event, and handle errors by their code.
 - GitHub Actions runs these checks.
-
-# REMOTE transport in the Client (pwc-client and pwc-client-ffi)
-
-Adds the Client side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remote-v0.1.0-EN.md`) to `pwc-client` next to LOCAL, and to its Python binding. Where this section and the two Client sections above differ, this section applies. `pwc-provider/` is not changed.
-
-## 1. Goal
-
-- An application pairs with a wallet on another device: it shows a `pwc-remote:` URI as a QR code or link, receives `remote.paired`, shows the SAS, and uses the pairing only after the User confirmed it.
-- The paired `Client` is the one of LOCAL: `request`, the 24 typed Core methods, the helpers and the event stream work unchanged over Nostr relays.
-- The pairing is kept in a store of its own, so that the application reaches the wallet again after a restart without pairing again.
-- `remote.ping`, `remote.updateRelays`, `remote.unpair` and the Provider's `remote.relaysChanged` are supported.
-- The same from Python.
-
-## 2. Decisions
-
-| Item | Decision |
-|---|---|
-| Location | `pwc-client/src/remote.rs` and `src/remote/relay.rs`; LOCAL stays in `src/local.rs` |
-| Nostr and relay connections | As in `pwc-provider` (`input/requirements.md` §9.2): the `nostr` crate 0.45 for events, Schnorr signatures and NIP-44 version 2; `tokio-tungstenite` 0.30 over rustls with the `ring` provider and the `webpki-roots` certificates. The library still does not depend on `pwc-provider`: the relay connection of its `src/remote/relay.rs` is copied, with its behavior: reconnection, ping, NIP-42, one event at a time, the pauses after a rate-limit refusal, and signing again an event that is sent late |
-| Pairing | `RemoteOffer::open(client_name, relays)` makes a new transport key and `secret`, and subscribes on the relays before it returns. `uri()` gives the pairing URI; `wait()` returns the Provider's answer with the SAS; `confirm(store)` saves the pairing and returns the `Client`; `discard()` ends the offer, and a `wait` in progress |
-| SAS | There is no way to get a `Client` without `confirm`, and the library sends no request before it (REMOTE §4.4, §10 item 3). The application shows the SAS and calls `confirm` only when the User said that the wallet shows the same digits |
-| Pairing answers | The first `remote.paired` with the offer's `secret` is accepted and its author pinned; every other pairing response is ignored. `remote.pairingRejected` with the `secret`, before that, ends the offer with `USER_REJECTED`. An offer is valid for 10 minutes; after that `wait` fails with `OPERATION_EXPIRED` |
-| Stored pairing | A record `RemotePairing`: `provider_id`, `client_id`, `session_id`, the Client's transport private key, the Provider's key, the relays of both sides, and what the Provider said about itself. Its `Debug` output hides the private key |
-| Pairing store | An interface `RemotePairingStore` (`load`, `save`, `delete` by `provider_id`) implemented by the host, separate from `CredentialStore`, which is unchanged. The crate ships a file store (mode 0600) |
-| Reconnecting | `Client::connect_remote(provider_id, store)`; `NotPaired` when the store holds no pairing. Nothing is sent: REMOTE has no handshake, every event is authenticated |
-| Relay URLs | `wss:` only, except `ws:` to a loopback host, for tests and local development. 1 to 8 different relays in a list |
-| Request time limit | 30 seconds; then the request fails with `PROVIDER_UNAVAILABLE`, generated by the library (REMOTE §8) |
-| Largest message | A request above the Provider's `max_message_bytes` is refused locally; the Client reassembles messages of at most 16,777,216 bytes |
-| `wait_operation` over REMOTE | Asks again on the Operation's event, and otherwise every 5 seconds instead of every second, because each poll is an event on public relays |
-| Relay changes | `Client::update_relays(relays)` subscribes on the new relays, sends `remote.updateRelays` and saves the pairing. `remote.relaysChanged` makes the Client publish to the Provider's new relays and saves the pairing |
-| Unpairing | `Client::unpair` sends `remote.unpair`, deletes the pairing from the store, the transport key with it, and closes |
-| Python | The same names: `RemoteOffer`, `RemoteAnswer`, `RemotePairing`, `RemotePairingStore`, `file_remote_pairing_store`, `Client.connect_remote`, `Client.ping`, `Client.update_relays` |
-| Tests | The relay of the Provider's tests (`pwc-provider/tests/common/remote.rs`) is used as it is. A scripted REMOTE Provider inside the tests sends what the Rust Provider never sends |
-| Method | Test first |
-
-## 3. Out of scope
-
-- Changes to `pwc-provider/` and `pwc-provider-java/`.
-- The `return` parameter of the URI, `wake_url` and everything else of MOBILE.
-- Drawing the QR code: the application draws the URI.
-- More than one stored pairing per `provider_id`.
-- A `remote.paired` that arrives in parts.
-- Windows; bindings for languages other than Python.
-
-## 4. Acceptance
-
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass in `pwc-client/`, with and without the feature `uniffi`, and in `pwc-client-ffi/`.
-- The Client tests of REMOTE §11 hold: R-01, R-02, R-04, R-13, R-16 and R-17. The tests that apply to both sides hold for the Client: R-03, R-05 to R-11 and R-15.
-- Every event the library sends validates against `NostrEvent`, and every plaintext against `Plaintext`, of `pwc-schema/pwc-transport-remote-0.1.0.schema.json`.
-- Against the Rust Provider served by `pwc_provider::remote::start` through the relay of the tests: pair and compare the SAS with the wallet's prompt, connect again from the store, obtain a grant, read the account, create, sign, finalize and broadcast a transaction, receive an event, change the Client's relays, retry a lost request with the same key (R-12), unpair, and a pairing the User refuses.
-- A relay that requires NIP-42 authentication, and a relay connection that is lost and made again, do not stop the Client.
-- The Python program of `pwc-client-ffi/` pairs over REMOTE with a pairing store written in Python, compares the SAS, connects again, obtains a grant, reads the balance and unpairs.
-- The LOCAL tests of both crates pass unchanged.

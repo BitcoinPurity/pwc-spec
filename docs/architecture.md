@@ -26,9 +26,7 @@ pwc-provider/
 │   ├── local/
 │   │   ├── unix.rs     endpoint directory and AF_UNIX socket, peer check through SO_PEERCRED
 │   │   └── windows.rs  named pipe with first-instance flag and DACL, peer check through the process token
-│   ├── remote.rs       REMOTE transport: pairing URI, SAS, events, replay protection, parts, remote.* methods
-│   └── remote/
-│       └── relay.rs    one WebSocket connection to a relay: NIP-01 messages, NIP-42, reconnection
+│   └── remote.rs       REMOTE transport: pairing URI, events, replay protection, parts, remote.* methods
 ├── examples/
 │   └── remote_peer.rs  the relay and the REMOTE Client of the tests as a program
 └── tests/              integration tests over the Unix socket, and over a relay inside the tests
@@ -44,12 +42,12 @@ local.rs ──frames, handshake──► Provider (order of checks, grants, Ope
 remote.rs ─events, pairing────►    │
    │                               ▼
    ▼                         WalletBackend trait ◄── MemoryBackend
-remote/relay.rs ──WebSocket──► relays
+pwc-relay ──WebSocket──► relays
 ```
 
 - **local.rs** handles only the transport: endpoint, peer user, frames, the JSON-RPC envelope, the `local.*` methods and time limits. The `Endpoint` keeps the `provider_id` it was bound with and gives it to each connection for `local.hello`. After authentication it passes Core methods to `Provider::handle`.
 - **remote.rs** handles the REMOTE transport. `Remote::pair` parses the URI, asks the User, sends `remote.paired` and registers the Client. Each pairing then runs as one task: it verifies, decrypts and deduplicates incoming events, puts parts together, answers the `remote.*` methods itself and passes Core methods to `Provider::handle`; responses and events of its session go out encrypted and signed, split when large. The JSON-RPC parsing and error envelope are those of `local.rs`.
-- **remote/relay.rs** keeps one WebSocket to one relay for one pairing. It publishes that pairing's events and, on a relay the Provider listens on, subscribes for kind 27180 events to the pairing's key. It verifies nothing; `remote.rs` does. It tells `remote.rs` when the relay has the subscription (`EOSE`) and when it accepted an event (`OK` true), which `Remote::pair` waits for, and it keeps the last events until the relay answered them, so that a connection is not closed over an event the relay has not handled. `remote.rs` signs an event once for all relays and gives each connection the payload too, with a flag that the connections share and set when a relay accepted the event; a connection that sends an event more than 30 seconds late drops it when the flag is set and signs it again otherwise. It sends one event at a time, the next after the relay's answer to the one before or after 2 seconds. When the relay refuses an event as rate-limited, the connection takes nothing from its queue for 30 seconds, then sends the refused events again one at a time, and only then the queued ones; a second refusal doubles the pause and a third gives the event up.
+- **pwc-relay** keeps one WebSocket to one relay for one pairing. It publishes that pairing's events and, on a relay the Provider listens on, subscribes for kind 27180 events to the pairing's key. It verifies nothing; `remote.rs` does. It tells `remote.rs` when the relay has the subscription (`EOSE`) and when it accepted an event (`OK` true), which `Remote::pair` waits for, and it keeps the last events until the relay answered them, so that a connection is not closed over an event the relay has not handled. `remote.rs` signs an event once for all relays and gives each connection the payload too, with a flag that the connections share and set when a relay accepted the event; a connection that sends an event more than 30 seconds late drops it when the flag is set and signs it again otherwise. It sends one event at a time, the next after the relay's answer to the one before or after 2 seconds. When the relay refuses an event as rate-limited, the connection takes nothing from its queue for 30 seconds, then sends the refused events again one at a time, and only then the queued ones; a second refusal doubles the pause and a third gives the event up.
 - **Provider** is transport-independent and owns the Core semantics: order of checks, grants, the Operation state machine, idempotency, reservations, pagination cursors, event fan-out and the approval flow.
 - **WalletBackend** owns wallet data and keys: wallet and account inventory, balances, addresses, UTXOs, history, output ownership, coin selection and PSBT construction, signing, broadcast and message signing.
 
@@ -237,11 +235,9 @@ pwc-client/
 │   ├── error.rs        ErrorCode, PwcError, Error
 │   ├── types.rs        Core wire types, method parameters and results
 │   ├── local.rs        LOCAL transport: endpoint directory, discovery, frames, JSON-RPC, handshake
-│   ├── remote.rs       REMOTE transport: pairing offer, SAS, events, parts, replay checks, JSON-RPC
-│   ├── remote/relay.rs one relay connection: subscription, publishing, NIP-42, reconnection
 │   ├── client.rs       Client: raw request, typed Core methods, helpers
-│   └── credential.rs   Credential and RemotePairing, their store interfaces and file stores
-└── tests/              integration tests over Unix sockets and over a relay inside the tests
+│   └── credential.rs   Credential, CredentialStore, FileCredentialStore
+└── tests/              integration tests over Unix sockets
 ```
 
 ## 2. Layers
@@ -250,15 +246,13 @@ pwc-client/
 Application / future language SDK
    │  typed methods, helpers            CredentialStore (implemented by the host)
    ▼
-client.rs ──request(method, params)──┬► local.rs (Connection) ──frames──► Provider
-                                     └► remote.rs (Link) ──Nostr events──► relays ──► Provider
+client.rs ──request(method, params)──► local.rs (Connection) ──frames──► Provider
 ```
 
-- **local.rs** owns the LOCAL transport: the directory check, the socket, frames, the JSON-RPC envelope, `local.hello`, `local.pair`, `local.authenticate` and the proofs.
-- **remote.rs** owns the REMOTE transport: the pairing offer and its URI, the SAS, encryption and signatures, the checks on received events, parts, the JSON-RPC envelope, the request time limit, and the relays of a pairing. **remote/relay.rs** owns one WebSocket connection to one relay.
-- **client.rs** owns everything above `request`: serialization of parameters, parsing of results, and the helpers. It does not know about sockets or relays.
+- **local.rs** owns the transport: the directory check, the socket, frames, the JSON-RPC envelope, `local.hello`, `local.pair`, `local.authenticate` and the proofs.
+- **client.rs** owns everything above `request`: serialization of parameters, parsing of results, and the helpers. It does not know about sockets.
 
-`Client` holds its connection as the enumeration `Transport { Local(local::Link), Remote(remote::Link) }`, private to the crate. `request`, `subscribe_events`, `close`, `unpair` and `update_relays` match on it; nothing else in `client.rs` depends on the transport, except the polling interval of `wait_operation`. With two transports that are both in the crate, an enumeration needs no trait object and no asynchronous trait.
+There is no transport trait: LOCAL is the only transport. One is introduced when a second transport is added.
 
 ## 3. Connection
 
@@ -266,22 +260,6 @@ client.rs ──request(method, params)──┬► local.rs (Connection) ──
 - Writes go through a mutex around the socket's write half, one frame at a time.
 - When the socket closes or a frame cannot be parsed, the reader task ends and every waiting request gets `ConnectionClosed`.
 - `id` values are integers counted per connection, so an outstanding `id` is never reused.
-
-## 3a. REMOTE link
-
-```text
-RemoteOffer ──confirm──► Link ── Shared ─┬─ Links ── one task per relay (relay.rs) ──► WebSocket
-                                         ├─ waiting: id → oneshot
-                                         └─ events: broadcast(256)
-                 reader task ◄── mpsc(256) ◄── events of every relay connection
-```
-
-- **Relay connections.** `Links` holds one task per relay URL. A relay the Client listens on has the subscription `{"kinds":[27180],"#p":[<client key>]}`; every relay of the Provider is published to. A relay in both lists has one connection. `relay.rs` is the connection of `pwc-provider/src/remote/relay.rs`, copied so that the Client does not depend on the Provider: reconnection with backoff, ping, NIP-42 authentication, one event at a time, a pause after a rate-limit refusal, and signing an event again when it is sent late.
-- **Offer.** `RemoteOffer::open` makes the keys and the `secret`, opens the connections and returns once one relay has the subscription (10 seconds at most, otherwise `Io`). `wait` reads the events itself, so no task runs for an offer; the first accepted `remote.paired` is kept in the offer, and a `wait` that is called again, or was cancelled, returns the same answer. `confirm` hands the connections, and the memory of event ids, to the `Link`: the relay connections of the offer become those of the pairing.
-- **Reader task.** One per `Link`. It drops events that are not from the pinned Provider key or fail REMOTE §5.5 (signature, kind, exactly one `p` tag naming the Client, time window of 300 seconds, an id seen in the last 600 seconds), decrypts, reassembles parts (incomplete messages are dropped after 120 seconds), and dispatches: a response to the waiting request by `id`, `pwc.event` to the broadcast channel, `remote.relaysChanged` to the relay lists.
-- **Requests.** A request waits until a relay the Client listens on has the subscription, because the response would otherwise be lost, then publishes to every relay of the Provider and waits 30 seconds for the response. A message over 8192 bytes is sent as parts of at most 6000 bytes.
-- **Relay changes.** `update_relays` listens on the old and the new relays, sends the request, and keeps the new ones only if the Provider accepted them. The pairing is saved after each change of either side's relays.
-- **Closing.** `close` and `unpair` end the reader task, fail the waiting requests with `ConnectionClosed`, and give the relay tasks up to 4 seconds to send what is queued.
 
 ## 4. Foreign-function readiness
 
@@ -294,8 +272,7 @@ The public interface keeps to these rules so that a later binding crate needs no
 | Data types are records and enumerations with public fields | Map to foreign records |
 | One `Error` enumeration | Maps to one foreign exception type |
 | Events are pulled with `EventStream::next` | No callback crosses the boundary |
-| `CredentialStore` and `RemotePairingStore` are the only interfaces the host implements | Map to foreign traits backed by the platform's credential store |
-| A REMOTE pairing is an object, `RemoteOffer`, whose steps are methods | No callback crosses the boundary to show the URI or the SAS |
+| `CredentialStore` is the only interface the host implements | Maps to a foreign trait backed by the platform's credential store |
 
 `serde_json::Value` appears in `request`, `Operation::result` and `PwcEvent::payload`; a binding passes it as JSON text.
 
@@ -315,12 +292,8 @@ The public interface keeps to these rules so that a later binding crate needs no
 | hmac, sha2 | Authentication proofs, compared in constant time |
 | getrandom | Nonces, pairing codes, idempotency keys |
 | libc | `geteuid` |
-| nostr 0.45 (`nip44`) | REMOTE: events, Schnorr signatures, NIP-44 version 2 |
-| tokio-tungstenite 0.30, rustls 0.23 (`ring`), webpki-roots, futures-util | REMOTE: WebSocket connections to relays over TLS |
-| base64, percent-encoding | REMOTE: parts; the pairing URI |
-| jsonschema, tempfile (tests only) | Validating frames, events and plaintexts against `pwc-schema/`; temporary endpoint directories |
+| jsonschema, tempfile (tests only) | Validating frames against `pwc-schema/`; temporary endpoint directories |
 | pwc-provider (tests only) | The Provider for the end-to-end tests |
-| bitcoin (tests only) | Needed by `pwc-provider/tests/common/remote.rs`, the relay and REMOTE peer of the Provider's tests, which the tests include by path |
 
 # Python binding of the Client (pwc-client-ffi)
 
@@ -358,14 +331,11 @@ The Rust interface was designed for this, so only what UniFFI cannot express dir
 | `Client::subscribe_events() -> EventStream` | Returns a shared handle | Objects cross the boundary as shared handles |
 | `CredentialStore` with `&str` parameters | A trait of the same name with `String` parameters, wrapped to implement the Rust trait | Foreign implementations take owned values |
 | `FileCredentialStore::new` | The function `file_credential_store`, returning a `CredentialStore` | So that it can be passed where a store is expected |
-| `RemotePairingStore`, `FileRemotePairingStore::new` | A trait of the same name with owned parameters; the function `file_remote_pairing_store` | As for `CredentialStore` |
-| `RemoteOffer::open(&str, ...)` | A constructor of the same name taking a string | Borrowed text |
-| `RemoteOffer::confirm`, `Client::connect_remote` | A method and a constructor of the same names taking the foreign store | The store is the foreign trait |
 | `Connection` | Not exposed | Its methods consume the connection |
 
 ## 4. Runtime
 
-Asynchronous methods are exported with UniFFI's Tokio support: the library runs them on its own runtime and completes the foreign future, so the Python event loop is never blocked. Calls into a Python `CredentialStore` or `RemotePairingStore` are synchronous and short.
+Asynchronous methods are exported with UniFFI's Tokio support: the library runs them on its own runtime and completes the foreign future, so the Python event loop is never blocked. Calls into a Python `CredentialStore` are synchronous and short.
 
 ## 5. Dependencies
 
@@ -374,4 +344,3 @@ Asynchronous methods are exported with UniFFI's Tokio support: the library runs 
 | uniffi 0.32 (`tokio`) | Optional dependency of `pwc-client` |
 | uniffi 0.32 (`cli`) | The binding generator program in `pwc-client-ffi` |
 | pwc-provider, tempfile, tokio (tests only) | The Provider for the Python test |
-| nostr, tokio-tungstenite, futures-util, base64, bitcoin, getrandom, jsonschema, serde_json (tests only) | Needed by the relay of the Provider's tests, which the Python test includes by path |

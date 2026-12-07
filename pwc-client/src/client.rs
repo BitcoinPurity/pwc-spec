@@ -9,15 +9,12 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
 
-use crate::credential::{CredentialStore, RemotePairingStore};
+use crate::credential::CredentialStore;
 use crate::error::Error;
-use crate::local::{hex, random, Connection, Endpoint};
+use crate::local::{hex, random, Connection, Endpoint, Link};
 use crate::types::*;
-use crate::{local, remote};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Over REMOTE every poll is an event on the relays of both sides.
-const REMOTE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// A new random `Id` for an `idempotency_key`. Make one for each intended action and keep it until the action
 /// is finished: every retry of that action, also after reconnecting, must carry the same key (Core §9.3).
@@ -26,10 +23,9 @@ pub fn idempotency_key() -> String {
     hex(&random::<16>())
 }
 
-/// The connection of a `Client`.
-pub(crate) enum Transport {
-    Local(local::Link),
-    Remote(remote::Link),
+enum Transport {
+    Local(Link),
+    Remote(crate::remote::RemoteLink),
 }
 
 struct Inner {
@@ -114,7 +110,20 @@ fn listing(account_id: &str, cursor: Option<String>, page_size: Option<u64>) -> 
 }
 
 impl Client {
-    pub(crate) fn new(link: Transport, hello: HelloInfo, client_id: String, session_id: String) -> Client {
+    pub(crate) fn new(link: Link, hello: HelloInfo, client_id: String, session_id: String) -> Client {
+        Self::with_transport(Transport::Local(link), hello, client_id, session_id)
+    }
+
+    pub(crate) fn from_remote(
+        link: crate::remote::RemoteLink,
+        hello: HelloInfo,
+        client_id: String,
+        session_id: String,
+    ) -> Self {
+        Self::with_transport(Transport::Remote(link), hello, client_id, session_id)
+    }
+
+    fn with_transport(link: Transport, hello: HelloInfo, client_id: String, session_id: String) -> Self {
         Client {
             inner: Arc::new(Inner {
                 link,
@@ -159,13 +168,6 @@ impl Client {
         Ok(client.with_store(store))
     }
 
-    /// Serves the REMOTE pairing that `store` holds for `provider_id`, on new connections to the relays of
-    /// the pairing. `NotPaired` if it holds none. Nothing is sent: whether the wallet is reachable shows
-    /// with the first request, or with `ping`.
-    pub async fn connect_remote(provider_id: &str, store: Arc<dyn RemotePairingStore>) -> Result<Client, Error> {
-        remote::connect(provider_id, store)
-    }
-
     async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T, Error> {
         let result = self.request(method, params).await?;
         serde_json::from_value(result).map_err(|e| Error::Protocol(format!("result of {method}: {e}")))
@@ -173,20 +175,18 @@ impl Client {
 
     /// A stream of the events that arrive from now on. Events reach only a Client holding `events:read`.
     pub fn subscribe_events(&self) -> EventStream {
-        let events = match &self.inner.link {
-            Transport::Local(link) => link.subscribe(),
-            Transport::Remote(link) => link.subscribe(),
-        };
         EventStream {
-            events: tokio::sync::Mutex::new(events),
+            events: tokio::sync::Mutex::new(match &self.inner.link {
+                Transport::Local(l) => l.subscribe(),
+                Transport::Remote(l) => l.subscribe(),
+            }),
         }
     }
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl Client {
-    /// What the Provider said in `local.hello`. Over REMOTE: what it said in `remote.paired`, with the protocol
-    /// `pwc-remote/1`, its `max_message_bytes` as `max_frame_bytes`, and no delegation.
+    /// Provider information from `local.hello` or `remote.paired`. For REMOTE, max_frame_bytes is the reassembled message limit.
     pub fn hello(&self) -> HelloInfo {
         self.inner.hello.clone()
     }
@@ -199,56 +199,48 @@ impl Client {
         self.inner.session_id.clone()
     }
 
-    /// Sends one request and returns its `result`. `params` must be a JSON object. Over REMOTE a request
-    /// without a response in 30 seconds fails with `PROVIDER_UNAVAILABLE`: the wallet is not connected to its
-    /// relays. Tell the User to open it, and retry with the same idempotency key (REMOTE §8).
+    /// Sends one request and returns its `result`. `params` must be a JSON object.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, Error> {
         match &self.inner.link {
-            Transport::Local(link) => link.request(method, params).await,
-            Transport::Remote(link) => link.request(method, params).await,
+            Transport::Local(l) => l.request(method, params).await,
+            Transport::Remote(l) => l.request(method, params).await,
         }
     }
 
-    /// Closes the connection. Grants and Operations belong to the `client_id` and survive (LOCAL §5.5). A
-    /// REMOTE pairing stays in its store, for `connect_remote`.
+    /// Closes this connection. For an in-memory REMOTE pairing, call `unpair` first to revoke it in the wallet.
     pub async fn close(&self) {
         match &self.inner.link {
-            Transport::Local(link) => link.close().await,
-            Transport::Remote(link) => link.close().await,
+            Transport::Local(l) => l.close().await,
+            Transport::Remote(l) => l.close(),
         }
     }
 
-    /// `local.unpair`, or `remote.unpair` over REMOTE: the Provider deletes the pairing, revokes every grant
-    /// and closes every connection of this Client. The credential or pairing is also deleted from the store
-    /// given to `connect` or `pair`, or to the offer or `connect_remote`.
+    /// Ends the pairing using its transport. The Provider revokes the grants and the Client discards its credential.
     pub async fn unpair(&self) -> Result<(), Error> {
-        match &self.inner.link {
-            Transport::Local(_) => {
-                self.request("local.unpair", json!({})).await?;
-                if let Some(store) = &self.inner.store {
-                    store.delete(&self.inner.hello.provider_id)?;
-                }
-                Ok(())
-            }
-            Transport::Remote(link) => link.unpair().await,
+        if matches!(self.inner.link, Transport::Remote(_)) {
+            self.request("remote.unpair", json!({})).await?;
+            return Ok(());
         }
+        self.request("local.unpair", json!({})).await?;
+        if let Some(store) = &self.inner.store {
+            store.delete(&self.inner.hello.provider_id)?;
+        }
+        Ok(())
     }
 
-    /// `remote.ping` (REMOTE §6): whether the wallet answers. Over LOCAL the Provider refuses the method.
-    pub async fn ping(&self) -> Result<(), Error> {
-        self.request("remote.ping", json!({})).await.map(drop)
+    /// Availability check over REMOTE.
+    pub async fn remote_ping(&self) -> Result<(), Error> {
+        let result = self.request("remote.ping", json!({})).await?;
+        if result != json!({}) {
+            return Err(Error::Protocol("invalid remote.ping result".into()));
+        }
+        Ok(())
     }
 
-    /// `remote.updateRelays` (REMOTE §6): replaces the relays the Client listens on, 1 to 8 `wss:` URLs, and
-    /// saves the pairing. Over LOCAL the Provider refuses the method.
-    pub async fn update_relays(&self, relays: Vec<String>) -> Result<(), Error> {
-        match &self.inner.link {
-            Transport::Local(link) => link
-                .request("remote.updateRelays", json!({ "relays": relays }))
-                .await
-                .map(drop),
-            Transport::Remote(link) => link.update_relays(relays).await,
-        }
+    /// Subscribe on the new Client relays before announcing them to the Provider.
+    pub async fn remote_update_relays(&self, relays: Vec<String>) -> Result<(), Error> {
+        self.request("remote.updateRelays", json!({"relays":relays})).await?;
+        Ok(())
     }
 
     /// `pwc.getCapabilities`. Use only the methods, features and limits listed here (Core §4.1).
@@ -432,14 +424,9 @@ impl Client {
     }
 
     /// Returns the Operation once it is terminal, or `Timeout` after `timeout`. It asks again when the
-    /// Operation's `operation.stateChanged` event arrives, and otherwise once per second, over REMOTE every
-    /// 5 seconds.
+    /// Operation's `operation.stateChanged` event arrives, and otherwise once per second.
     pub async fn wait_operation(&self, operation_id: &str, timeout: Duration) -> Result<Operation, Error> {
         let deadline = Instant::now() + timeout;
-        let interval = match &self.inner.link {
-            Transport::Local(_) => POLL_INTERVAL,
-            Transport::Remote(_) => REMOTE_POLL_INTERVAL,
-        };
         let events = self.subscribe_events();
         loop {
             let operation = self.get_operation(operation_id).await?;
@@ -458,7 +445,7 @@ impl Client {
             };
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => return Err(Error::Timeout),
-                _ = tokio::time::sleep(interval) => {}
+                _ = tokio::time::sleep(POLL_INTERVAL) => {}
                 _ = changed => {}
             }
         }

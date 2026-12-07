@@ -68,7 +68,7 @@ Requirements: `input/requirements.md` §9. The Rust tests use a relay and a REMO
 | [TASK-030](TASK-030.md) | A connection sends one event at a time | M28 | REMOTE §5.2 | Done |
 | [TASK-031](TASK-031.md) | Events sent late are signed again | M29 | REMOTE §5.2, §5.5 | Done |
 
-Not applicable: R-01, R-02, R-04, R-13, R-16 and R-17 are tests of the Client side; TASK-CLIENT-007 covers them.
+Not applicable: R-01, R-02, R-04, R-13, R-16 and R-17 are tests of the Client side.
 
 # PWC LOCAL Client (Rust)
 
@@ -80,10 +80,8 @@ Not applicable: R-01, R-02, R-04, R-13, R-16 and R-17 are tests of the Client si
 | [TASK-CLIENT-004](TASK-CLIENT-004.md) | Typed Core methods | Core §8 (all 24 methods) | Done |
 | [TASK-CLIENT-005](TASK-CLIENT-005.md) | Helpers and the mock Provider | LOCAL §5.6, §5.7, §7; Client Guide §2 to §4 | Done |
 | [TASK-CLIENT-006](TASK-CLIENT-006.md) | End-to-end tests against the Rust Provider, and CI | L-20; Client Guide §2, §3, §7, §8 | Done |
-| [TASK-CLIENT-007](TASK-CLIENT-007.md) | REMOTE transport: pairing, relay connections and the pairing store | R-01 to R-11, R-13, R-15 to R-17 (Client side) | Done |
-| [TASK-CLIENT-008](TASK-CLIENT-008.md) | REMOTE end to end against the Rust Provider | R-12; REMOTE §4, §5.2, §6 | Done |
 
-Test files are in `pwc-client/tests/`. Client tasks are numbered `TASK-CLIENT-0xx`. Requirements of the REMOTE tasks: `input/requirements.md`, "REMOTE transport in the Client". R-14 and R-18 are tests of the Provider side.
+Test files are in `pwc-client/tests/`. Client tasks are numbered `TASK-CLIENT-0xx`.
 
 # Python binding of the Client (pwc-client-ffi)
 
@@ -91,6 +89,5 @@ Test files are in `pwc-client/tests/`. Client tasks are numbered `TASK-CLIENT-0x
 |---|---|---|
 | [TASK-FFI-001](TASK-FFI-001.md) | UniFFI annotations and adapters in pwc-client | Done |
 | [TASK-FFI-002](TASK-FFI-002.md) | pwc-client-ffi, the Python module and its test | Done |
-| [TASK-FFI-003](TASK-FFI-003.md) | REMOTE in the Python binding | Done |
 
 The Python test is `pwc-client-ffi/tests/test_bindings.py`, run by `pwc-client-ffi/tests/python.rs`.

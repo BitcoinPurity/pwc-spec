@@ -18,7 +18,7 @@ use tokio::net::UnixStream;
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::client::{Client, Transport};
+use crate::client::Client;
 use crate::credential::Credential;
 use crate::error::{Error, PwcError};
 use crate::types::{HelloInfo, PairParams, PwcEvent};
@@ -392,12 +392,7 @@ impl Connection {
             client_secret: paired.client_secret,
         };
         Ok((
-            Client::new(
-                Transport::Local(self.link),
-                self.hello,
-                paired.client_id,
-                paired.session_id,
-            ),
+            Client::new(self.link, self.hello, paired.client_id, paired.session_id),
             credential,
         ))
     }
@@ -424,8 +419,7 @@ impl Connection {
         if !genuine {
             return Err(Error::ProviderAuthFailed);
         }
-        let link = Transport::Local(self.link);
-        Ok(Client::new(link, self.hello, id.clone(), result.session_id))
+        Ok(Client::new(self.link, self.hello, id.clone(), result.session_id))
     }
 }
 

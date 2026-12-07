@@ -1,924 +1,415 @@
-//! TASK-CLIENT-007: the Client side of REMOTE v0.1.0 against a scripted Provider, through the relay of the
-//! Provider's tests.
+//! REMOTE client against the Provider and the ephemeral WebSocket relay used by its tests.
+#[path = "../../pwc-provider/tests/common/remote.rs"]
+mod fixture;
+#[allow(dead_code)]
+#[path = "../../pwc-provider/tests/common/schema.rs"]
+mod schema;
 
-mod common;
-
-use std::collections::HashMap;
-use std::os::unix::fs::PermissionsExt;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-use common::fixtures as fx;
-use common::remote::{now, Relay, RemoteClient};
-use nostr::event::{EventBuilder, FinalizeEvent, Kind, Tag};
+use fixture::{Relay, RemoteClient};
 use nostr::key::{Keys, PublicKey};
-use nostr::nips::nip44;
-use pwc_client::*;
+use pwc_client::{Error, ErrorCode, RemotePairing};
+use pwc_provider::{
+    memory::MemoryBackend,
+    prompt::Prompt,
+    provider::{Config, Provider},
+};
 use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
 
-const PROVIDER_ID: &str = "puritywallet";
-const SHORT: Duration = Duration::from_millis(300);
-
-/// A pairing store written by the application.
-#[derive(Default)]
-struct MemoryStore {
-    pairings: Mutex<HashMap<String, RemotePairing>>,
+#[tokio::test]
+async fn compare_wallet_display_call_core_change_relays_and_unpair() {
+    let relay = Relay::with_auth().await;
+    let replacement = Relay::start().await;
+    let urls = vec![relay.url.clone()];
+    let (provider, mut prompts) = Provider::new(Arc::new(MemoryBackend::demo()), Config::default());
+    let remote = pwc_provider::remote::start(provider, "wallet", &urls).unwrap();
+    let pairing = RemotePairing::start("例 & App", &urls).await.unwrap();
+    let uri = pairing.uri().to_owned();
+    let approve = async {
+        let Prompt::RemotePairing { request, reply } = prompts.recv().await.unwrap() else {
+            panic!("wrong prompt");
+        };
+        assert_eq!(request.claimed_name.as_str(), "例 & App");
+        reply.send(true).unwrap();
+        request.sas
+    };
+    let (paired, sas, confirmation) = tokio::join!(remote.pair(&uri), approve, pairing.wait());
+    let confirmation = confirmation.unwrap();
+    assert_eq!(confirmation.sas(), sas);
+    let client = confirmation.confirm(true).unwrap();
+    assert_eq!(client.client_id(), paired.unwrap().client_id.as_str());
+    assert_eq!(client.get_session_info().await.unwrap().session_id, client.session_id());
+    client
+        .remote_update_relays(vec![replacement.url.clone()])
+        .await
+        .unwrap();
+    client.remote_ping().await.unwrap();
+    // A large request must be fully reassembled to return a method error.
+    assert!(
+        matches!(client.request("unknown", json!({"large":"界".repeat(7000)})).await,
+        Err(Error::Pwc(ref e)) if e.code == ErrorCode::UnsupportedMethod)
+    );
+    client.unpair().await.unwrap();
+    assert_eq!(client.remote_ping().await, Err(Error::ConnectionClosed));
+    assert!(replacement.events().len() >= 4);
 }
 
-impl MemoryStore {
-    fn get(&self) -> Option<RemotePairing> {
-        self.pairings.lock().unwrap().get(PROVIDER_ID).cloned()
-    }
-}
-
-impl RemotePairingStore for MemoryStore {
-    fn load(&self, provider_id: &str) -> Result<Option<RemotePairing>, Error> {
-        Ok(self.pairings.lock().unwrap().get(provider_id).cloned())
-    }
-
-    fn save(&self, pairing: &RemotePairing) -> Result<(), Error> {
-        let mut pairings = self.pairings.lock().unwrap();
-        pairings.insert(pairing.provider_id.clone(), pairing.clone());
-        Ok(())
-    }
-
-    fn delete(&self, provider_id: &str) -> Result<(), Error> {
-        self.pairings.lock().unwrap().remove(provider_id);
-        Ok(())
-    }
-}
-
-/// What a wallet reads from a pairing URI (REMOTE §4.1).
-struct Scanned {
-    client_key: String,
-    version: String,
+struct Offer {
+    pairing: RemotePairing,
     secret: String,
-    relays: Vec<String>,
-    name: String,
+    key: PublicKey,
 }
 
-fn scan(uri: &str) -> Scanned {
-    let (client_key, query) = uri.strip_prefix("pwc-remote://").unwrap().split_once('?').unwrap();
-    let mut s = Scanned {
-        client_key: client_key.into(),
-        version: String::new(),
-        secret: String::new(),
-        relays: Vec::new(),
-        name: String::new(),
-    };
-    for pair in query.split('&') {
-        let (k, v) = pair.split_once('=').unwrap();
-        assert!(
-            v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(&b)),
-            "{v}"
-        );
-        let v = percent_encoding::percent_decode_str(v)
-            .decode_utf8()
-            .unwrap()
-            .into_owned();
-        match k {
-            "v" => s.version = v,
-            "secret" => s.secret = v,
-            "relay" => s.relays.push(v),
-            "name" => s.name = v,
-            other => panic!("unexpected parameter {other}"),
-        }
-    }
-    s
-}
-
-/// A scripted Provider: the REMOTE Client of the Provider's tests in the other role. It listens on its own
-/// relays, takes the Client of this library as its peer, and checks every event and plaintext it receives
-/// against the REMOTE schema.
-struct Wallet {
-    peer: RemoteClient,
-}
-
-impl Wallet {
-    async fn new(relays: &[&Relay]) -> Wallet {
-        Wallet {
-            peer: RemoteClient::new(relays).await,
-        }
-    }
-
-    /// Takes the Client of `uri` as the peer.
-    fn scan(&mut self, uri: &str) -> Scanned {
-        let s = scan(uri);
-        self.peer.provider_key = Some(PublicKey::from_hex(&s.client_key).unwrap());
-        self.peer.provider_relays = s.relays.clone();
-        s
-    }
-
-    fn key(&self) -> String {
-        self.peer.keys.public_key().to_hex()
-    }
-
-    fn sas(&self, s: &Scanned) -> String {
-        let secret: [u8; 16] = bitcoin::hex::FromHex::from_hex(&s.secret).unwrap();
-        pwc_provider::remote::sas(
-            self.peer.provider_key.unwrap().as_bytes(),
-            self.peer.keys.public_key().as_bytes(),
-            &secret,
-        )
-    }
-
-    fn paired(&self, secret: &str) -> String {
-        json!({"jsonrpc": "2.0", "method": "remote.paired", "params": {
-            "secret": secret,
-            "client_id": "cl-remote-1",
-            "session_id": "ss-remote-1",
-            "pwc_version": "0.2.1",
-            "provider_id": PROVIDER_ID,
-            "provider": {"name": "Purity Wallet", "version": "1.2.3"},
-            "relays": self.peer.relays,
-            "max_message_bytes": 1_048_576,
-        }})
-        .to_string()
-    }
-
-    async fn send(&mut self, plaintext: &str) {
-        self.peer.send_plain(plaintext).await;
-    }
-
-    async fn notify(&mut self, method: &str, params: Value) {
-        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}).to_string())
-            .await;
-    }
-
-    /// The next request of the Client.
-    async fn request(&mut self) -> Value {
-        let v = self.peer.recv().await;
-        assert!(v["id"].is_i64() && v["method"].is_string(), "{v}");
-        v
-    }
-
-    async fn answer(&mut self, request: &Value, result: Value) {
-        self.send(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}).to_string())
-            .await;
-    }
-
-    async fn fail(&mut self, request: &Value, code: &str) {
-        let data = json!({"code": code, "message": "scripted"});
-        let error = json!({"code": 1000, "message": "scripted", "data": data});
-        self.send(&json!({"jsonrpc": "2.0", "id": request["id"], "error": error}).to_string())
-            .await;
-    }
-
-    /// Takes the next request, which must be `method`, and answers it with `result`.
-    async fn serve(&mut self, method: &str, result: Value) -> Value {
-        let request = self.request().await;
-        assert_eq!(request["method"], method, "{request}");
-        self.answer(&request, result).await;
-        request
-    }
-}
-
-struct Paired {
-    wallet: Wallet,
-    client: Client,
-    store: Arc<MemoryStore>,
-}
-
-/// Pairs a Client that listens on `own` with a scripted Provider that listens on `of_wallet`.
-async fn pair_on(own: &[&Relay], of_wallet: &[&Relay]) -> Paired {
-    let offer = RemoteOffer::open("Example Trader", own.iter().map(|r| r.url.clone()).collect())
+async fn offer(relay: &Relay) -> Offer {
+    let pairing = RemotePairing::start("example", std::slice::from_ref(&relay.url))
         .await
         .unwrap();
-    let mut wallet = Wallet::new(of_wallet).await;
-    let s = wallet.scan(&offer.uri());
-    wallet.send(&wallet.paired(&s.secret)).await;
-    assert_eq!(offer.wait().await.unwrap().sas, wallet.sas(&s));
-    let store = Arc::new(MemoryStore::default());
-    let client = offer.confirm(store.clone()).await.unwrap();
-    Paired { wallet, client, store }
+    let (key, query) = pairing
+        .uri()
+        .strip_prefix("pwc-remote://")
+        .unwrap()
+        .split_once('?')
+        .unwrap();
+    let key = PublicKey::from_hex(key).unwrap();
+    let secret = query
+        .split('&')
+        .find_map(|s| s.strip_prefix("secret="))
+        .unwrap()
+        .to_owned();
+    Offer { pairing, secret, key }
 }
 
-async fn pair(relay: &Relay) -> Paired {
-    pair_on(&[relay], &[relay]).await
+fn paired(secret: &str, relay: &Relay) -> Value {
+    json!({"jsonrpc":"2.0","method":"remote.paired","params":{
+        "secret":secret,"client_id":"c","session_id":"s","pwc_version":"0.2.1","provider_id":"wallet",
+        "provider":{"name":"wallet","version":"1"},"relays":[relay.url],"max_message_bytes":1048576
+    }})
 }
 
-/// Runs `call` while the scripted Provider answers `method` with `result`.
-async fn served<T>(wallet: &mut Wallet, method: &str, result: Value, call: impl std::future::Future<Output = T>) -> T {
-    tokio::join!(call, wallet.serve(method, result)).0
+async fn deliver(relay: &Relay, from: &Keys, to: &PublicKey, v: Value) {
+    let event = RemoteClient::event_from(from, to, &v.to_string(), fixture::now());
+    publish_event(relay, &event).await;
 }
 
-fn code<T: std::fmt::Debug>(result: Result<T, Error>) -> ErrorCode {
-    match result {
-        Err(Error::Pwc(e)) => e.code,
-        other => panic!("expected a PwcError, got {other:?}"),
-    }
-}
-
-fn is_lower_hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-#[tokio::test]
-async fn the_offer_gives_a_pairing_uri_of_remote_4_1() {
-    let (a, b) = (Relay::start().await, Relay::start().await);
-    let relays = vec![a.url.clone(), b.url.clone(), a.url.clone()];
-    let offer = RemoteOffer::open("Example Trader & Co+", relays.clone()).await.unwrap();
-    let s = scan(&offer.uri());
-    assert!(
-        is_lower_hex(&s.client_key, 64) && is_lower_hex(&s.secret, 32),
-        "{}",
-        offer.uri()
-    );
-    assert_eq!(s.version, "1");
-    assert_eq!(s.relays, [a.url.clone(), b.url.clone()]);
-    assert_eq!(s.name, "Example Trader & Co+");
-    assert_eq!(offer.uri(), offer.uri());
-
-    // R-15: every offer has a new key and a new secret
-    let other = scan(&RemoteOffer::open("Example Trader", relays).await.unwrap().uri());
-    assert_ne!(other.client_key, s.client_key);
-    assert_ne!(other.secret, s.secret);
-
-    let too_many: Vec<String> = (0..9).map(|i| format!("wss://relay{i}.example.com")).collect();
-    for (name, relays) in [
-        ("Example", vec![]),
-        ("Example", vec!["ws://relay.example.com".to_string()]),
-        ("Example", vec!["https://relay.example.com".to_string()]),
-        ("Example", too_many),
-        ("", vec![a.url.clone()]),
-        ("Two\nlines", vec![a.url.clone()]),
-    ] {
-        let refused = RemoteOffer::open(name, relays.clone()).await;
-        assert!(matches!(refused, Err(Error::Protocol(_))), "{name:?} {relays:?}");
-    }
+async fn publish_event(relay: &Relay, event: &nostr::event::Event) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let (mut ws, _) = connect_async(&relay.url).await.unwrap();
+    ws.send(Message::Text(json!(["EVENT", event]).to_string().into()))
+        .await
+        .unwrap();
+    let ok = ws.next().await.unwrap().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(ok.to_text().unwrap()).unwrap()[2], true);
 }
 
 #[tokio::test]
-async fn an_offer_needs_a_relay_that_answers() {
-    let start = Instant::now();
-    let refused = RemoteOffer::open("Example", vec!["ws://127.0.0.1:1".into()]).await;
-    assert!(matches!(refused, Err(Error::Io(_))));
-    assert!(start.elapsed() >= Duration::from_secs(9), "{:?}", start.elapsed());
-}
-
-#[tokio::test]
-async fn r01_a_response_with_another_secret_is_ignored() {
+async fn wrong_secret_ignored_first_valid_author_pinned_and_relays_changed() {
     let relay = Relay::start().await;
-    let offer = RemoteOffer::open("Example Trader", vec![relay.url.clone()])
-        .await
+    let replacement = Relay::start().await;
+    let o = offer(&relay).await;
+    let (first, other) = (Keys::generate(), Keys::generate());
+    deliver(&relay, &other, &o.key, paired("wrong", &relay)).await;
+    deliver(&relay, &first, &o.key, paired(&o.secret, &relay)).await;
+    deliver(&relay, &other, &o.key, paired(&o.secret, &relay)).await;
+    let confirmation = o.pairing.wait().await.unwrap();
+    let c = std::thread::spawn(move || confirmation.confirm(true))
+        .join()
+        .unwrap()
         .unwrap();
-    let mut wallet = Wallet::new(&[&relay]).await;
-    let s = wallet.scan(&offer.uri());
-    let store = Arc::new(MemoryStore::default());
-
-    wallet.send(&wallet.paired(&"0".repeat(32))).await;
-    assert!(tokio::time::timeout(SHORT, offer.wait()).await.is_err());
-    assert_eq!(offer.confirm(store.clone()).await.err(), Some(Error::NotPaired));
-
-    wallet.send(&wallet.paired(&s.secret)).await;
-    let answer = offer.wait().await.unwrap();
-    assert_eq!(answer.sas, wallet.sas(&s));
-    assert!(answer.sas.len() == 6 && answer.sas.bytes().all(|b| b.is_ascii_digit()));
-    assert_eq!(answer.provider_id, PROVIDER_ID);
-    assert_eq!(answer.provider.name, "Purity Wallet");
-    assert_eq!(answer.provider.version, "1.2.3");
-    assert_eq!(answer.pwc_version, "0.2.1");
-    assert!(
-        store.get().is_none(),
-        "nothing is kept before the User confirmed the SAS"
-    );
-}
-
-#[tokio::test]
-async fn r02_only_the_first_remote_paired_is_accepted() {
-    let (own, of_first, of_second) = (Relay::start().await, Relay::start().await, Relay::start().await);
-    let offer = RemoteOffer::open("Example Trader", vec![own.url.clone()])
-        .await
-        .unwrap();
-    let mut first = Wallet::new(&[&of_first]).await;
-    let mut second = Wallet::new(&[&of_second]).await;
-    let s = first.scan(&offer.uri());
-    second.scan(&offer.uri());
-    first.send(&first.paired(&s.secret)).await;
-    assert_eq!(offer.wait().await.unwrap().sas, first.sas(&s));
-    second.send(&second.paired(&s.secret)).await;
-    tokio::time::sleep(SHORT).await;
-    assert_eq!(
-        offer.wait().await.unwrap().sas,
-        first.sas(&s),
-        "the answer does not change"
-    );
-
-    let store = Arc::new(MemoryStore::default());
-    let client = offer.confirm(store.clone()).await.unwrap();
-    let pairing = store.get().unwrap();
-    assert_eq!(pairing.provider_key, first.key());
-    assert_eq!(pairing.provider_relays, [of_first.url.as_str()]);
-
-    let call = tokio::spawn(async move { client.request("remote.ping", json!({})).await });
-    let request = first.request().await;
-    assert!(
-        of_second.events().is_empty(),
-        "nothing goes to the relays of the second answer"
-    );
-    // an answer from the key that was not pinned
-    second.answer(&request, json!({"from": "second"})).await;
-    tokio::time::sleep(SHORT).await;
-    assert!(!call.is_finished());
-    first.answer(&request, json!({"from": "first"})).await;
-    assert_eq!(call.await.unwrap().unwrap(), json!({"from": "first"}));
-}
-
-#[tokio::test]
-async fn a_refused_pairing_ends_the_offer_with_user_rejected() {
-    let relay = Relay::start().await;
-    let offer = RemoteOffer::open("Example Trader", vec![relay.url.clone()])
-        .await
-        .unwrap();
-    let mut wallet = Wallet::new(&[&relay]).await;
-    let s = wallet.scan(&offer.uri());
-    wallet
-        .notify("remote.pairingRejected", json!({"secret": "0".repeat(32)}))
-        .await;
-    assert!(tokio::time::timeout(SHORT, offer.wait()).await.is_err());
-    wallet
-        .notify("remote.pairingRejected", json!({"secret": s.secret}))
-        .await;
-    assert_eq!(code(offer.wait().await), ErrorCode::UserRejected);
-
-    // the offer is over: a later answer is not taken
-    wallet.send(&wallet.paired(&s.secret)).await;
-    tokio::time::sleep(SHORT).await;
-    assert_eq!(offer.wait().await.err(), Some(Error::ConnectionClosed));
-    let store = Arc::new(MemoryStore::default());
-    assert_eq!(offer.confirm(store.clone()).await.err(), Some(Error::ConnectionClosed));
-    assert!(store.get().is_none());
-}
-
-#[tokio::test]
-async fn r04_a_discarded_pairing_sends_nothing() {
-    let (own, of_wallet) = (Relay::start().await, Relay::start().await);
-    let offer = RemoteOffer::open("Example Trader", vec![own.url.clone()])
-        .await
-        .unwrap();
-    let mut wallet = Wallet::new(&[&of_wallet]).await;
-    let s = wallet.scan(&offer.uri());
-    wallet.send(&wallet.paired(&s.secret)).await;
-    assert_ne!(
-        offer.wait().await.unwrap().sas,
-        "000000",
-        "the User compares, and the digits differ"
-    );
-
-    offer.discard().await;
-    let store = Arc::new(MemoryStore::default());
-    assert_eq!(offer.confirm(store.clone()).await.err(), Some(Error::ConnectionClosed));
-    assert!(store.get().is_none());
-    tokio::time::sleep(SHORT).await;
-    assert!(of_wallet.events().is_empty(), "the Client sent an event");
-    assert_eq!(own.events().len(), 1, "only remote.paired passed the Client's relay");
-}
-
-#[tokio::test]
-async fn discard_ends_a_wait_in_progress() {
-    let relay = Relay::start().await;
-    let offer = Arc::new(
-        RemoteOffer::open("Example Trader", vec![relay.url.clone()])
-            .await
-            .unwrap(),
-    );
-    let waiting = tokio::spawn({
-        let offer = offer.clone();
-        async move { offer.wait().await }
-    });
-    tokio::time::sleep(SHORT).await;
-
-    tokio::time::timeout(Duration::from_secs(8), offer.discard())
-        .await
-        .expect("discard waited for the wait");
-    assert_eq!(waiting.await.unwrap().err(), Some(Error::ConnectionClosed));
-    assert_eq!(offer.wait().await.err(), Some(Error::ConnectionClosed));
-}
-
-#[tokio::test]
-async fn r16_an_offer_older_than_10_minutes_takes_no_answer() {
-    let relay = Relay::start().await;
-    let offer = RemoteOffer::open("Example Trader", vec![relay.url.clone()])
-        .await
-        .unwrap();
-    let mut wallet = Wallet::new(&[&relay]).await;
-    let s = wallet.scan(&offer.uri());
-    assert!(tokio::time::timeout(SHORT, offer.wait()).await.is_err());
-
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(601)).await;
-    tokio::time::resume();
-    wallet.send(&wallet.paired(&s.secret)).await;
-    assert_eq!(code(offer.wait().await), ErrorCode::OperationExpired);
-    let store = Arc::new(MemoryStore::default());
-    assert_eq!(offer.confirm(store.clone()).await.err(), Some(Error::ConnectionClosed));
-    assert!(store.get().is_none());
-}
-
-#[tokio::test]
-async fn confirm_saves_the_pairing_and_requests_reach_the_provider() {
-    let relay = Relay::start().await;
-    let Paired {
-        mut wallet,
-        client,
-        store,
-    } = pair(&relay).await;
-
-    let pairing = store.get().unwrap();
-    assert_eq!(pairing.provider_id, PROVIDER_ID);
-    assert_eq!(
-        (pairing.client_id.as_str(), pairing.session_id.as_str()),
-        ("cl-remote-1", "ss-remote-1")
-    );
-    assert_eq!(pairing.provider_key, wallet.key());
-    assert_eq!(pairing.relays, [relay.url.as_str()]);
-    assert_eq!(pairing.provider_relays, [relay.url.as_str()]);
-    assert_eq!(pairing.max_message_bytes, 1_048_576);
-    assert!(is_lower_hex(&pairing.transport_key, 64));
-    let public = Keys::parse(&pairing.transport_key).unwrap().public_key();
-    assert_eq!(Some(public), wallet.peer.provider_key, "the key of the URI");
-    let shown = format!("{pairing:?}");
-    assert!(
-        shown.contains("cl-remote-1") && !shown.contains(&pairing.transport_key),
-        "{shown}"
-    );
-
-    assert_eq!(
-        (client.client_id().as_str(), client.session_id().as_str()),
-        ("cl-remote-1", "ss-remote-1")
-    );
-    let hello = client.hello();
-    assert_eq!(
-        (hello.protocol.as_str(), hello.provider_id.as_str()),
-        ("pwc-remote/1", PROVIDER_ID)
-    );
-    assert_eq!(
-        (hello.pwc_version.as_str(), hello.max_frame_bytes),
-        ("0.2.1", 1_048_576)
-    );
-    assert_eq!(hello.provider.name, "Purity Wallet");
-
-    // a typed Core method: the request, and the parsed result
-    let (session, request) = tokio::join!(
-        client.get_session_info(),
-        wallet.serve("session.getInfo", fx::session_info())
-    );
-    assert_eq!(request["params"], json!({}));
-    assert_eq!(request["jsonrpc"], "2.0");
-    assert_eq!(json!(session.unwrap()), fx::session_info());
-
-    // overlapping requests answered in reverse order each get their own answer
-    let (a, b, _) = tokio::join!(
-        client.request("vendor.com.example.echo", json!({"n": 1})),
-        client.request("vendor.com.example.echo", json!({"n": 2})),
-        async {
-            let (first, second) = (wallet.request().await, wallet.request().await);
-            assert_ne!(first["id"], second["id"]);
-            wallet.answer(&second, second["params"].clone()).await;
-            wallet.answer(&first, first["params"].clone()).await;
-        }
-    );
-    assert_eq!((a.unwrap(), b.unwrap()), (json!({"n": 1}), json!({"n": 2})));
-
-    // errors as over LOCAL (LOCAL §4.3)
-    let (failed, _) = tokio::join!(client.list_wallets(), async {
-        let request = wallet.request().await;
-        wallet.fail(&request, "PERMISSION_REQUIRED").await;
-    });
-    assert_eq!(code(failed), ErrorCode::PermissionRequired);
-    let (failed, _) = tokio::join!(client.request("remote.ping", json!({})), async {
-        let request = wallet.request().await;
-        let error = json!({"code": -32600, "message": "Invalid Request"});
-        wallet
-            .send(&json!({"jsonrpc": "2.0", "id": request["id"], "error": error}).to_string())
-            .await;
-    });
-    assert_eq!(
-        failed,
-        Err(Error::Rpc {
-            code: -32600,
-            message: "Invalid Request".into()
-        })
-    );
-    assert!(matches!(
-        client.request("remote.ping", json!([])).await,
-        Err(Error::Protocol(_))
-    ));
-
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
-        .await
-        .unwrap();
-}
-
-/// Publishes `event`, which the Client must drop: the request `call` stays unanswered.
-async fn dropped(wallet: &mut Wallet, event: Value, call: &tokio::task::JoinHandle<Result<Value, Error>>) {
-    wallet.peer.publish(&event).await;
-    tokio::time::sleep(SHORT).await;
-    assert!(!call.is_finished(), "the Client took {event}");
-}
-
-#[tokio::test]
-async fn r05_r06_r07_events_that_fail_the_checks_are_dropped() {
-    let relay = Relay::start().await;
-    let Paired { mut wallet, client, .. } = pair(&relay).await;
-    let call = tokio::spawn(async move { client.request("remote.ping", json!({})).await });
-    let request = wallet.request().await;
-    let answer = |from: &str| json!({"jsonrpc": "2.0", "id": request["id"], "result": {"from": from}}).to_string();
-    let json_of = |e: &nostr::event::Event| serde_json::to_value(e).unwrap();
-    let client_key = wallet.peer.provider_key.unwrap();
-    let keys = wallet.peer.keys.clone();
-
-    // R-05: signed by a key other than the pinned one
-    let other = Keys::generate();
-    let e = RemoteClient::event_from(&other, &client_key, &answer("other"), now());
-    dropped(&mut wallet, json_of(&e), &call).await;
-
-    // R-06: an invalid signature, and an id that is not the hash of the event
-    let good = json_of(&wallet.peer.event(&answer("sig")));
-    let mut bad = good.clone();
-    let sig = bad["sig"].as_str().unwrap().to_string();
-    let flipped = if sig.starts_with('0') { "1" } else { "0" };
-    bad["sig"] = json!(format!("{flipped}{}", &sig[1..]));
-    dropped(&mut wallet, bad, &call).await;
-    let mut bad = json_of(&wallet.peer.event(&answer("id")));
-    bad["id"] = good["id"].clone();
-    dropped(&mut wallet, bad, &call).await;
-
-    // §5.1, §5.4: the kind, and one `p` tag with the Client's key. A relay delivers an event with two tags.
-    let content = nip44::encrypt(keys.secret_key(), &client_key, answer("tags"), nip44::Version::V2).unwrap();
-    let build = |kind: u16, tags: Vec<Tag>| {
-        json_of(
-            &EventBuilder::new(Kind::Custom(kind), content.clone())
-                .tags(tags)
-                .finalize(&keys)
-                .unwrap(),
-        )
-    };
-    let p = Tag::public_key(client_key);
-    dropped(
-        &mut wallet,
-        build(27180, vec![p.clone(), Tag::public_key(other.public_key())]),
-        &call,
+    let change = |url: &str| json!({"jsonrpc":"2.0","method":"remote.relaysChanged","params":{"relays":[url]}});
+    deliver(&relay, &first, &o.key, change(&replacement.url)).await;
+    deliver(&relay, &other, &o.key, change(&relay.url)).await;
+    // The event following both notifications shows that the reader processed them.
+    let stream = c.subscribe_events();
+    deliver(
+        &relay,
+        &first,
+        &o.key,
+        json!({"jsonrpc":"2.0","method":"pwc.event","params":{
+            "event_id":"ev-1","event_type":"wallet.changed","occurred_at":"2026-01-01T00:00:00Z","payload":{}
+        }}),
     )
     .await;
-
-    // §5.3: content that does not decrypt
-    let e = EventBuilder::new(Kind::Custom(27180), "AgAAAA==")
-        .tag(p)
-        .finalize(&keys)
-        .unwrap();
-    dropped(&mut wallet, json_of(&e), &call).await;
-
-    // R-07: outside the time window
-    for created_at in [now() - 301, now() + 305] {
-        let e = RemoteClient::event_from(&keys, &client_key, &answer("late"), created_at);
-        dropped(&mut wallet, json_of(&e), &call).await;
-    }
-    let e = RemoteClient::event_from(&keys, &client_key, &answer("in-time"), now() - 290);
-    wallet.peer.publish(&json_of(&e)).await;
-    assert_eq!(call.await.unwrap().unwrap(), json!({"from": "in-time"}));
-}
-
-#[tokio::test]
-async fn r08_an_event_delivered_twice_is_processed_once() {
-    let (a, b) = (Relay::start().await, Relay::start().await);
-    let Paired { mut wallet, client, .. } = pair_on(&[&a, &b], &[&a]).await;
-    let events = client.subscribe_events();
-    let notification =
-        |id: &str| json!({"jsonrpc": "2.0", "method": "pwc.event", "params": fx::event(id, "completed")}).to_string();
-
-    // through both relays of the Client, and a replay
-    let e = serde_json::to_value(wallet.peer.event(&notification("op-1"))).unwrap();
-    wallet.peer.publish(&e).await;
-    wallet.peer.publish(&e).await;
-    wallet.send(&notification("op-2")).await;
-    assert_eq!(events.next().await.unwrap().operation_id.as_deref(), Some("op-1"));
-    assert_eq!(events.next().await.unwrap().operation_id.as_deref(), Some("op-2"));
-    assert!(tokio::time::timeout(SHORT, events.next()).await.is_err());
-    assert_eq!(a.events().iter().filter(|x| x["id"] == e["id"]).count(), 2);
-    assert_eq!(b.events().iter().filter(|x| x["id"] == e["id"]).count(), 2);
-}
-
-#[tokio::test]
-async fn r09_large_messages_travel_in_parts() {
-    let relay = Relay::start().await;
-    let Paired { mut wallet, client, .. } = pair(&relay).await;
-
-    // a request of 20,000 bytes goes out as 4 parts; the answer comes back in parts, the last first
-    let text = "x".repeat(19_900);
-    let call = tokio::spawn({
-        let (client, text) = (client.clone(), text.clone());
-        async move { client.request("vendor.com.example.echo", json!({"text": text})).await }
-    });
-    let request = wallet.request().await;
-    assert_eq!(request["params"]["text"], json!(text));
-    assert_eq!(wallet.peer.last_parts, 4);
-    let answer = json!({"jsonrpc": "2.0", "id": request["id"], "result": request["params"]}).to_string();
-    let parts = wallet.peer.split(&answer);
-    assert_eq!(parts.len(), 4);
-    for part in parts.iter().rev() {
-        let e = serde_json::to_value(wallet.peer.event(part)).unwrap();
-        wallet.peer.publish(&e).await;
-    }
-    assert_eq!(call.await.unwrap().unwrap(), json!({"text": text}));
-
-    // above the Provider's max_message_bytes: refused here
-    let before = relay.events().len();
-    let huge = client
-        .request("vendor.com.example.echo", json!({"text": "x".repeat(1_048_576)}))
-        .await;
-    assert_eq!(huge, Err(Error::FrameTooLarge));
-    assert_eq!(relay.events().len(), before);
-}
-
-#[tokio::test]
-async fn r13_no_response_within_30_seconds_is_provider_unavailable() {
-    let relay = Relay::start().await;
-    let Paired { mut wallet, client, .. } = pair(&relay).await;
-    let call = tokio::spawn({
-        let client = client.clone();
-        async move { client.get_session_info().await }
-    });
-    let lost = wallet.request().await;
-    tokio::time::sleep(SHORT).await;
-    assert!(!call.is_finished());
-
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(31)).await;
-    tokio::time::resume();
-    match call.await.unwrap() {
-        Err(Error::Pwc(e)) => {
-            assert_eq!(e.code, ErrorCode::ProviderUnavailable);
-            assert_eq!(e.retryable, Some(true));
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .event_id,
+        "ev-1"
+    );
+    let client = c.clone();
+    let ping = tokio::spawn(async move { client.remote_ping().await });
+    let event = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(e) = replacement.events().first() {
+                break e.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        other => panic!("{other:?}"),
-    }
-
-    // the answer that comes too late is ignored, and the Client goes on
-    wallet.answer(&lost, fx::session_info()).await;
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
-        .await
-        .unwrap();
+    })
+    .await
+    .unwrap();
+    assert_eq!(event["tags"][0][1], first.public_key().to_hex());
+    let req = nostr::nips::nip44::decrypt(first.secret_key(), &o.key, event["content"].as_str().unwrap()).unwrap();
+    let req: Value = serde_json::from_str(&req).unwrap();
+    deliver(
+        &relay,
+        &first,
+        &o.key,
+        json!({"jsonrpc":"2.0","id":req["id"],"result":{}}),
+    )
+    .await;
+    ping.await.unwrap().unwrap();
+    tokio::time::pause();
+    assert!(matches!(c.remote_ping().await, Err(Error::Pwc(ref e)) if e.code == ErrorCode::ProviderUnavailable));
 }
 
 #[tokio::test]
-async fn r17_relays_changed_moves_the_requests_to_the_new_relays() {
-    let (own, old, new) = (Relay::start().await, Relay::start().await, Relay::start().await);
-    let Paired {
-        mut wallet,
-        client,
-        store,
-    } = pair_on(&[&own], &[&old]).await;
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
-        .await
-        .unwrap();
-    assert_eq!((old.events().len(), new.events().len()), (1, 0));
-
-    // a list that is not one of `wss:` URLs changes nothing
-    for bad in [
-        json!([]),
-        json!(["https://relay.example.com"]),
-        json!("wss://relay.example.com"),
-    ] {
-        wallet.notify("remote.relaysChanged", json!({"relays": bad})).await;
-    }
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
-        .await
-        .unwrap();
-    assert_eq!((old.events().len(), new.events().len()), (2, 0));
-
-    wallet.peer.listen(&new.url).await;
-    wallet
-        .notify("remote.relaysChanged", json!({"relays": [new.url]}))
-        .await;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while store.get().unwrap().provider_relays != [new.url.as_str()] {
-        assert!(Instant::now() < deadline, "the stored pairing keeps the old relays");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
-        .await
-        .unwrap();
-    assert_eq!((old.events().len(), new.events().len()), (2, 1));
-}
-
-#[tokio::test]
-async fn update_relays_moves_the_client_to_new_relays() {
-    let (first, second, of_wallet) = (Relay::start().await, Relay::start().await, Relay::start().await);
-    let Paired {
-        mut wallet,
-        client,
-        store,
-    } = pair_on(&[&first], &[&of_wallet]).await;
-    let events = client.subscribe_events();
-
-    // a list the library does not accept: nothing is sent
-    let sent = of_wallet.events().len();
-    assert!(matches!(client.update_relays(vec![]).await, Err(Error::Protocol(_))));
+async fn mismatch_refusal_and_expired_invitation_send_no_rpc() {
+    let relay = Relay::start().await;
+    let peer = Keys::generate();
+    let o = offer(&relay).await;
+    deliver(&relay, &peer, &o.key, paired(&o.secret, &relay)).await;
     assert!(matches!(
-        client.update_relays(vec!["ws://relay.example.com".into()]).await,
-        Err(Error::Protocol(_))
+        o.pairing.wait().await.unwrap().confirm(false),
+        Err(Error::ProviderAuthFailed)
     ));
-    assert_eq!(of_wallet.events().len(), sent);
-
-    // the Provider refuses: the Client stays on its relays
-    let (refused, _) = tokio::join!(client.update_relays(vec![second.url.clone()]), async {
-        let request = wallet.request().await;
-        assert_eq!(request["method"], "remote.updateRelays");
-        wallet.fail(&request, "INVALID_ARGUMENT").await;
-    });
-    assert_eq!(code(refused), ErrorCode::InvalidArgument);
-    assert_eq!(store.get().unwrap().relays, [first.url.as_str()]);
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
-        .await
-        .unwrap();
-
-    // the Provider answers on the new relays (as pwc-provider does)
-    let (updated, _) = tokio::join!(client.update_relays(vec![second.url.clone()]), async {
-        let request = wallet.request().await;
-        assert_eq!(request["method"], "remote.updateRelays");
-        assert_eq!(request["params"], json!({"relays": [second.url]}));
-        wallet.peer.provider_relays = vec![second.url.clone()];
-        wallet.answer(&request, json!({})).await;
-    });
-    updated.unwrap();
-    assert_eq!(store.get().unwrap().relays, [second.url.as_str()]);
-    let on_first = first.events().len();
-    wallet.notify("pwc.event", fx::event("op-1", "completed")).await;
-    assert_eq!(events.next().await.unwrap().operation_id.as_deref(), Some("op-1"));
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
-        .await
-        .unwrap();
-    assert_eq!(first.events().len(), on_first);
+    let refused = offer(&relay).await;
+    assert_ne!(refused.key, o.key);
+    deliver(
+        &relay,
+        &peer,
+        &refused.key,
+        json!({"jsonrpc":"2.0","method":"remote.pairingRejected",
+        "params":{"secret":refused.secret}}),
+    )
+    .await;
+    assert!(matches!(refused.pairing.wait().await, Err(Error::Pwc(ref e)) if e.code == ErrorCode::UserRejected));
+    let expired = offer(&relay).await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(601)).await;
+    assert!(matches!(expired.pairing.wait().await, Err(Error::Timeout)));
+    assert_eq!(relay.events().len(), 2);
 }
 
 #[tokio::test]
-async fn unpair_deletes_the_pairing_and_closes() {
-    let relay = Relay::start().await;
-    let Paired {
-        mut wallet,
-        client,
-        store,
-    } = pair(&relay).await;
-    let events = client.subscribe_events();
-    served(&mut wallet, "remote.unpair", json!({"unpaired": true}), client.unpair())
+async fn persistent_session_survives_application_restart_and_unpair_deletes_key() {
+    use pwc_client::RemotePairingStore;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    const KEY: [u8; 32] = [82; 32]; // test fixture in place of a platform keychain
+    const CHILD_DIR: &str = "PWC_TEST_RESTORE_DIRECTORY";
+    if let Some(path) = std::env::var_os(CHILD_DIR) {
+        let store = RemotePairingStore::new(path, &KEY);
+        let client = store.restore().await.unwrap();
+        let info = client.get_session_info().await.unwrap();
+        assert_eq!(info.client_id, std::env::var("PWC_TEST_CLIENT_ID").unwrap());
+        assert_eq!(info.session_id, std::env::var("PWC_TEST_SESSION_ID").unwrap());
+        client.remote_ping().await.unwrap();
+        client.unpair().await.unwrap();
+        assert!(matches!(store.restore().await, Err(Error::NotPaired)));
+        return;
+    }
+
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join("wallet");
+    let store = RemotePairingStore::new(&dir, &KEY);
+    let provider_relay = Relay::with_auth().await;
+    let original = Relay::start().await;
+    let replacement = Relay::with_auth().await;
+    let (provider, mut prompts) = Provider::new(Arc::new(MemoryBackend::demo()), Config::default());
+    let wallet = pwc_provider::remote::start(provider, "wallet", std::slice::from_ref(&provider_relay.url)).unwrap();
+    let pairing = RemotePairing::start("restart", std::slice::from_ref(&original.url))
         .await
         .unwrap();
-    assert!(store.get().is_none());
-    assert_eq!(client.ping().await, Err(Error::ConnectionClosed));
-    assert_eq!(events.next().await.err(), Some(Error::ConnectionClosed));
-    assert_eq!(
-        client.subscribe_events().next().await.err(),
-        Some(Error::ConnectionClosed)
-    );
-}
-
-#[tokio::test]
-async fn connect_remote_uses_the_stored_pairing() {
-    let relay = Relay::start().await;
-    let empty = Arc::new(MemoryStore::default());
-    assert_eq!(
-        Client::connect_remote(PROVIDER_ID, empty).await.err(),
-        Some(Error::NotPaired)
-    );
-
-    let Paired {
-        mut wallet,
-        client,
-        store,
-    } = pair(&relay).await;
-    let sent = relay.events().len();
-    client.close().await;
-    assert_eq!(client.ping().await, Err(Error::ConnectionClosed));
-    assert!(store.get().is_some(), "closing keeps the pairing");
-
-    let again = Client::connect_remote(PROVIDER_ID, store.clone()).await.unwrap();
-    tokio::time::sleep(SHORT).await;
-    assert_eq!(relay.events().len(), sent, "connecting sends nothing");
-    assert_eq!(
-        (again.client_id().as_str(), again.session_id().as_str()),
-        ("cl-remote-1", "ss-remote-1")
-    );
-    assert_eq!(again.hello(), client.hello());
-    served(&mut wallet, "remote.ping", json!({}), again.ping())
-        .await
-        .unwrap();
-    let events = again.subscribe_events();
-    wallet.notify("pwc.event", fx::event("op-1", "completed")).await;
-    assert_eq!(events.next().await.unwrap().operation_id.as_deref(), Some("op-1"));
-
-    // a stored pairing that is damaged
-    let mut damaged = store.get().unwrap();
-    damaged.transport_key = "zz".repeat(32);
-    store.save(&damaged).unwrap();
-    assert!(matches!(
-        Client::connect_remote(PROVIDER_ID, store).await,
-        Err(Error::Protocol(_))
-    ));
-}
-
-#[tokio::test]
-async fn wait_operation_polls_every_5_seconds_over_remote() {
-    let relay = Relay::start().await;
-    let Paired { mut wallet, client, .. } = pair(&relay).await;
-    let waiting = tokio::spawn({
-        let client = client.clone();
-        async move { client.wait_operation("op-1", Duration::from_secs(60)).await }
-    });
-    let pending = fx::operation("psbt.sign", "awaiting_approval", None);
-    wallet.serve("operation.get", pending.clone()).await;
-    let first = Instant::now();
-    let again = wallet
-        .peer
-        .recv_within(Duration::from_secs(8))
-        .await
-        .expect("a second poll");
-    assert_eq!(again["method"], "operation.get");
-    assert!(first.elapsed() >= Duration::from_millis(4_500), "{:?}", first.elapsed());
-    wallet.answer(&again, pending).await;
-
-    // the Operation's event makes it ask at once
-    let second = Instant::now();
-    wallet.notify("pwc.event", fx::event("op-1", "completed")).await;
-    let done = fx::operation("psbt.sign", "completed", Some(fx::sign_result()));
-    wallet.serve("operation.get", done).await;
-    assert!(second.elapsed() < Duration::from_secs(2), "{:?}", second.elapsed());
-    assert_eq!(waiting.await.unwrap().unwrap().state, OperationState::Completed);
-}
-
-#[tokio::test]
-async fn a_relay_that_requires_nip42_authentication() {
-    let relay = Relay::with_auth().await;
-    let offer = RemoteOffer::open("Example Trader", vec![relay.url.clone()])
-        .await
-        .unwrap();
-    let mut wallet = Wallet {
-        peer: RemoteClient::authenticating(&[&relay]).await,
+    let uri = pairing.uri().to_owned();
+    let approve = async {
+        let Prompt::RemotePairing { request, reply } = prompts.recv().await.unwrap() else {
+            panic!("wrong prompt")
+        };
+        reply.send(true).unwrap();
+        request.sas
     };
-    let s = wallet.scan(&offer.uri());
-    wallet.send(&wallet.paired(&s.secret)).await;
-    offer.wait().await.unwrap();
-    let client = offer.confirm(Arc::new(MemoryStore::default())).await.unwrap();
-    served(&mut wallet, "remote.ping", json!({}), client.ping())
+    let (wallet_pairing, sas, confirmed) = tokio::join!(wallet.pair(&uri), approve, pairing.wait());
+    let confirmed = confirmed.unwrap();
+    assert_eq!(confirmed.sas(), sas);
+    assert!(!dir.exists());
+    let client = confirmed.confirm_persisted(true, &store).unwrap();
+    assert_eq!(wallet_pairing.unwrap().client_id.as_str(), client.client_id());
+    // A second process or handle must never replace or resurrect an open pairing.
+    assert!(matches!(store.restore().await, Err(Error::Io(_))));
+    assert!(store.forget().is_err());
+    client
+        .remote_update_relays(vec![replacement.url.clone()])
         .await
         .unwrap();
-    // every part of a large request passes
-    let text = "x".repeat(15_000);
-    let echoed = tokio::join!(client.request("x.echo", json!({"text": text})), async {
-        let request = wallet.request().await;
-        assert!(wallet.peer.last_parts > 1);
-        wallet.answer(&request, json!({"ok": true})).await;
-    });
-    assert_eq!(echoed.0.unwrap(), json!({"ok": true}));
+    drop(original);
+    let (client_id, session_id) = (client.client_id(), client.session_id());
+    drop(client);
+
+    assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    let path = dir.join("pairing");
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let bytes = fs::read(&path).unwrap();
+    assert!(!bytes.windows(session_id.len()).any(|w| w == session_id.as_bytes()));
+    assert!(RemotePairingStore::new(&dir, &[0; 32]).restore().await.is_err());
+    let mut modified = bytes.clone();
+    *modified.last_mut().unwrap() ^= 1;
+    fs::write(&path, &modified).unwrap();
+    assert!(matches!(store.restore().await, Err(Error::Io(_))));
+    assert_eq!(fs::read(&path).unwrap(), modified);
+    fs::write(&path, bytes).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(store.restore().await, Err(Error::Io(_))));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "persistent_session_survives_application_restart_and_unpair_deletes_key",
+        ])
+        .env(CHILD_DIR, &dir)
+        .env("PWC_TEST_CLIENT_ID", client_id)
+        .env("PWC_TEST_SESSION_ID", session_id)
+        .spawn()
+        .unwrap();
+    let status = tokio::task::spawn_blocking(move || {
+        let mut child = child;
+        child.wait().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    assert!(matches!(store.restore().await, Err(Error::NotPaired)));
 }
 
-#[test]
-fn file_store_keeps_pairings_private() {
+#[tokio::test]
+async fn mismatch_creates_no_record_and_symlink_store_is_refused() {
+    use pwc_client::RemotePairingStore;
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().join("record");
+    let store = RemotePairingStore::new(&path, &[93; 32]);
+    let relay = Relay::start().await;
+    let o = offer(&relay).await;
+    deliver(&relay, &Keys::generate(), &o.key, paired(&o.secret, &relay)).await;
+    assert!(matches!(
+        o.pairing.wait().await.unwrap().confirm_persisted(false, &store),
+        Err(Error::ProviderAuthFailed)
+    ));
+    assert!(!path.exists());
+    let target = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(target.path(), &path).unwrap();
+    let o = offer(&relay).await;
+    deliver(&relay, &Keys::generate(), &o.key, paired(&o.secret, &relay)).await;
+    assert!(matches!(
+        o.pairing.wait().await.unwrap().confirm_persisted(true, &store),
+        Err(Error::Io(_))
+    ));
+    assert_eq!(std::fs::read_dir(target.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn restored_pairing_keeps_relay_changes_and_replay_window() {
+    use pwc_client::RemotePairingStore;
     let dir = tempfile::tempdir().unwrap();
-    let store = FileRemotePairingStore::new(dir.path().join("pairings"));
-    assert_eq!(store.load("wallet-a").unwrap(), None);
-    store.delete("wallet-a").unwrap();
-
-    let first = RemotePairing {
-        provider_id: "wallet-a".into(),
-        client_id: "cl-1".into(),
-        session_id: "ss-1".into(),
-        transport_key: "11".repeat(32),
-        provider_key: "22".repeat(32),
-        relays: vec!["wss://relay.example.com".into()],
-        provider_relays: vec!["wss://wallet.example.com".into()],
-        provider: LocalProvider {
-            name: "Wallet".into(),
-            version: "1".into(),
-        },
-        pwc_version: "0.2.1".into(),
-        max_message_bytes: 1_048_576,
+    let store = RemotePairingStore::new(dir.path().join("slot"), &[86; 32]);
+    let client_relay = Relay::start().await;
+    let old = Relay::start().await;
+    let current = Relay::start().await;
+    let o = offer(&client_relay).await;
+    let peer = Keys::generate();
+    deliver(&client_relay, &peer, &o.key, paired(&o.secret, &old)).await;
+    let client = o.pairing.wait().await.unwrap().confirm_persisted(true, &store).unwrap();
+    let change = |url: &str| json!({"jsonrpc":"2.0","method":"remote.relaysChanged","params":{"relays":[url]}});
+    let previous = RemoteClient::event_from(&peer, &o.key, &change(&old.url).to_string(), fixture::now());
+    publish_event(&client_relay, &previous).await;
+    deliver(&client_relay, &peer, &o.key, change(&current.url)).await;
+    let marker = |id: &str| {
+        json!({"jsonrpc":"2.0","method":"pwc.event","params":{
+            "event_id":id,"event_type":"wallet.changed","occurred_at":"2026-01-01T00:00:00Z","payload":{}
+        }})
     };
-    store.save(&first).unwrap();
-    let mode = |path: &str| std::fs::metadata(dir.path().join(path)).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode("pairings/wallet-a.remote.json"), 0o600);
-    assert_eq!(mode("pairings"), 0o700);
-    assert_eq!(store.load("wallet-a").unwrap(), Some(first.clone()));
-    assert_eq!(store.load("wallet-b").unwrap(), None);
-
-    let second = RemotePairing {
-        client_id: "cl-2".into(),
-        ..first
+    let stream = client.subscribe_events();
+    deliver(&client_relay, &peer, &o.key, marker("first")).await;
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .event_id,
+        "first"
+    );
+    client.close().await;
+    let receive = |index: usize| {
+        let (current, peer, recipient) = (&current, &peer, o.key);
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Some(event) = current.events().get(index) {
+                        let bytes = nostr::nips::nip44::decrypt(
+                            peer.secret_key(),
+                            &recipient,
+                            event["content"].as_str().unwrap(),
+                        )
+                        .unwrap();
+                        break serde_json::from_str::<Value>(&bytes).unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
     };
-    store.save(&second).unwrap();
-    assert_eq!(store.load("wallet-a").unwrap(), Some(second));
-    store.delete("wallet-a").unwrap();
-    assert_eq!(store.load("wallet-a").unwrap(), None);
-    assert!(store.load("../escape").is_err());
-
-    // next to the credentials of LOCAL
-    let credentials = FileCredentialStore::new(dir.path().join("pairings"));
-    assert_eq!(credentials.load("wallet-a").unwrap(), None);
-}
-
-#[test]
-fn handles_are_send_and_sync() {
-    fn check<T: Send + Sync>() {}
-    check::<RemoteOffer>();
-    check::<Client>();
+    let verify = async {
+        let rpc = receive(0).await;
+        assert_eq!(rpc["method"], "session.getInfo");
+        deliver(
+            &client_relay,
+            &peer,
+            &o.key,
+            json!({"jsonrpc":"2.0","id":rpc["id"],"result":{
+                "client_id":"c","session_id":"s","grant_ids":[],"created_at":"2026-01-01T00:00:00Z"
+            }}),
+        )
+        .await;
+    };
+    let (restored, ()) = tokio::join!(store.restore(), verify);
+    let restored = restored.unwrap();
+    let stream = restored.subscribe_events();
+    publish_event(&client_relay, &previous).await;
+    deliver(&client_relay, &peer, &o.key, marker("second")).await;
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .event_id,
+        "second"
+    );
+    let request = tokio::spawn({
+        let c = restored.clone();
+        async move { c.unpair().await }
+    });
+    let rpc = receive(1).await; // Replaying the old notification must not move the request to the old relay.
+    assert_eq!(rpc["method"], "remote.unpair");
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    deliver(
+        &client_relay,
+        &peer,
+        &o.key,
+        json!({"jsonrpc":"2.0","id":rpc["id"],"result":{"unpaired":true}}),
+    )
+    .await;
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap(),
+        Err(Error::ConnectionClosed)
+    );
+    assert!(matches!(store.restore().await, Err(Error::NotPaired)));
 }

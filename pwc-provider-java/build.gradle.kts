@@ -44,6 +44,7 @@ val cargoBuild by tasks.registering(Exec::class) {
     // CARGO overrides the cargo found on PATH, for environments where the JVM resolves PATH differently.
     commandLine(System.getenv("CARGO") ?: "cargo", "build", "--release", "--locked")
     inputs.files(fileTree("native/src"), "native/Cargo.toml", "native/Cargo.lock")
+    inputs.files(fileTree("../pwc-relay/src"), "../pwc-relay/Cargo.toml")
     inputs.files(fileTree("../pwc-provider/src"), "../pwc-provider/Cargo.toml")
     outputs.file("native/target/release/$libraryFile")
 }
@@ -66,6 +67,7 @@ val cargoBuildPeer by tasks.registering(Exec::class) {
     description = "Builds the relay and REMOTE Client that the tests pair with."
     workingDir = file("../pwc-provider")
     commandLine(System.getenv("CARGO") ?: "cargo", "build", "--locked", "--example", "remote_peer")
+    inputs.files(fileTree("../pwc-relay/src"), "../pwc-relay/Cargo.toml")
     inputs.files(fileTree("../pwc-provider/src"), fileTree("../pwc-provider/examples"))
     inputs.files(fileTree("../pwc-provider/tests/common"), "../pwc-provider/Cargo.toml", "../pwc-provider/Cargo.lock")
     outputs.file(peerFile)

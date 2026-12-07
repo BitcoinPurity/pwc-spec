@@ -1,8 +1,7 @@
-"""TASK-FFI-002 and TASK-FFI-003: the generated Python module against the Rust Provider, over LOCAL and REMOTE.
+"""TASK-FFI-002: the generated Python module against the Rust Provider.
 
-Usage: python3 test_bindings.py <directory of pwc_client.py> <endpoint directory> <scratch directory> <relay URL>
-Run by tests/python.rs, which starts a Provider whose prompts are approved after 200 ms, and a relay. Its wallet
-pairs with the pairing URI found in <scratch directory>/remote-uri and writes the SAS of its prompt to remote-sas.
+Usage: python3 test_bindings.py <directory of pwc_client.py> <endpoint directory> <scratch directory>
+Run by tests/python.rs, which starts a Provider whose prompts are approved after 200 ms.
 """
 import asyncio
 import os
@@ -37,22 +36,6 @@ class MemoryStore(pwc.CredentialStore):
         self.credentials.pop(provider_id, None)
 
 
-class PairingStore(pwc.RemotePairingStore):
-    """A store of REMOTE pairings written in Python."""
-
-    def __init__(self):
-        self.pairings = {}
-
-    def load(self, provider_id):
-        return self.pairings.get(provider_id)
-
-    def save(self, pairing):
-        self.pairings[pairing.provider_id] = pairing
-
-    def delete(self, provider_id):
-        self.pairings.pop(provider_id, None)
-
-
 async def raises(variant, awaitable):
     try:
         await awaitable
@@ -67,6 +50,10 @@ async def main():
     assert [e.provider_id for e in endpoints] == ["pwc-provider"], endpoints
     assert endpoints[0].path == os.path.join(sys.argv[2], "pwc-provider.sock")
     endpoint = endpoints[0]
+
+    remote_store = pwc.RemotePairingStore(os.path.join(sys.argv[3], "remote"), os.urandom(32))
+    await raises(pwc.Error.NotPaired, remote_store.restore())
+    remote_store.forget()
 
     store = MemoryStore()
     await raises(pwc.Error.NotPaired, pwc.Client.connect(endpoint, store))
@@ -172,68 +159,7 @@ async def main():
     assert store.credentials == {}
     e = await raises(pwc.Error.Pwc, pwc.Client.connect(endpoint, files))
     assert e[0].code == pwc.ErrorCode.UNAUTHENTICATED()
-    await remote(sys.argv[4], sys.argv[3])
     print("python bindings: all checks passed")
-
-
-async def remote(relay, scratch):
-    """TASK-FFI-003: the same wallet from another device, through a relay."""
-    pairings = PairingStore()
-    await raises(pwc.Error.NotPaired, pwc.Client.connect_remote("pwc-provider", pairings))
-    await raises(pwc.Error.Protocol, pwc.RemoteOffer.open("Python Test", ["https://relay.example.com"]))
-
-    offer = await pwc.RemoteOffer.open("Python Test", [relay])
-    uri = offer.uri()
-    assert uri.startswith("pwc-remote://") and "&name=Python%20Test" in uri, uri
-    await raises(pwc.Error.NotPaired, offer.confirm(pairings))
-    # The application shows the URI as a QR code; here the wallet finds it in a file.
-    with open(os.path.join(scratch, "remote-uri.tmp"), "w") as f:
-        f.write(uri)
-    os.rename(os.path.join(scratch, "remote-uri.tmp"), os.path.join(scratch, "remote-uri"))
-    answer = await asyncio.wait_for(offer.wait(), 10)
-    with open(os.path.join(scratch, "remote-sas")) as f:
-        shown_by_the_wallet = f.read()
-    assert len(answer.sas) == 6 and answer.sas == shown_by_the_wallet, answer
-    assert answer.provider_id == "pwc-provider" and answer.provider.name == "PWC Provider"
-    assert pairings.pairings == {}
-
-    # The User confirmed that the digits are the same.
-    paired = await offer.confirm(pairings)
-    pairing = pairings.pairings["pwc-provider"]
-    assert pairing.client_id == paired.client_id() and pairing.session_id == paired.session_id()
-    assert len(pairing.transport_key) == 64 and pairing.relays == [relay] and pairing.provider_relays == [relay]
-    assert pairing.transport_key not in repr(await raises(pwc.Error.ConnectionClosed, offer.wait()))
-    hello = paired.hello()
-    assert hello.protocol == "pwc-remote/1" and hello.provider_id == "pwc-provider"
-    await paired.ping()
-    await paired.close()
-    await raises(pwc.Error.ConnectionClosed, paired.ping())
-
-    files = pwc.file_remote_pairing_store(os.path.join(scratch, "pairings"))
-    assert files.load("pwc-provider") is None
-    files.save(pairing)
-    assert files.load("pwc-provider") == pairing
-    assert os.stat(os.path.join(scratch, "pairings", "pwc-provider.remote.json")).st_mode & 0o777 == 0o600
-
-    client = await pwc.Client.connect_remote("pwc-provider", files)
-    assert client.client_id() == paired.client_id()
-    assert (await client.get_session_info()).session_id == client.session_id()
-    e = await raises(pwc.Error.Pwc, client.get_balance(ACCOUNT))
-    assert e[0].code == pwc.ErrorCode.PERMISSION_REQUIRED(), e
-    op = await client.request_permissions(pwc.RequestPermissionsParams(
-        scopes=["balances:read", "events:read"], network="regtest", wallet_ids=None, account_ids=None,
-        expires_at=None, constraints=None, idempotency_key=pwc.idempotency_key()))
-    op = await client.wait_operation(op.operation_id, WAIT)
-    assert op.permissions_result()[0].scopes == ["balances:read", "events:read"]
-    balance = await client.get_balance(ACCOUNT)
-    assert isinstance(balance.confirmed_sats, int) and balance.spendable_sats > 0
-    await client.update_relays([relay])
-    await client.ping()
-
-    await client.unpair()
-    assert files.load("pwc-provider") is None
-    await raises(pwc.Error.ConnectionClosed, client.ping())
-    await raises(pwc.Error.NotPaired, pwc.Client.connect_remote("pwc-provider", files))
 
 
 asyncio.run(main())

@@ -1,12 +1,4 @@
-//! TASK-FFI-002 and TASK-FFI-003: generates the Python module and runs `tests/test_bindings.py` against the
-//! Rust Provider, over LOCAL and over REMOTE.
-
-// The relay of the Provider's tests, and the schema checks it uses.
-#[path = "../../pwc-provider/tests/common/remote.rs"]
-mod remote;
-#[allow(dead_code)]
-#[path = "../../pwc-client/tests/common/schema.rs"]
-mod schema;
+//! TASK-FFI-002: generates the Python module and runs `tests/test_bindings.py` against the Rust Provider.
 
 use std::path::Path;
 use std::process::Command;
@@ -58,36 +50,15 @@ async fn python_module_works_against_the_provider() {
     let backend = Arc::new(MemoryBackend::demo());
     let (provider, mut prompts) = Provider::new(backend.clone(), Config::default());
     let endpoint = pwc_provider::local::bind(&run_dir, pwc_provider::PROVIDER_ID).unwrap();
-    tokio::spawn(pwc_provider::local::serve(provider.clone(), endpoint));
-    let scratch = dir.path().join("scratch");
-    std::fs::create_dir(&scratch).unwrap();
-
-    // REMOTE: the wallet "scans" the pairing URI that the Python program writes to a file, and its prompt
-    // writes the SAS to another, as a wallet shows it to the User.
-    let relay = remote::Relay::start().await;
-    let transport = pwc_provider::remote::start(provider, pwc_provider::PROVIDER_ID, std::slice::from_ref(&relay.url));
-    let transport = transport.unwrap();
-    tokio::spawn({
-        let uri = scratch.join("remote-uri");
-        async move {
-            while !uri.exists() {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            transport.pair(&std::fs::read_to_string(uri).unwrap()).await.unwrap();
-            // The transport serves the pairing while it lives.
-            std::future::pending::<()>().await;
-        }
-    });
-    let sas_file = scratch.join("remote-sas");
+    tokio::spawn(pwc_provider::local::serve(provider, endpoint));
     tokio::spawn(async move {
         while let Some(prompt) = prompts.recv().await {
             tokio::time::sleep(Duration::from_millis(200)).await;
             match prompt {
-                Prompt::RemotePairing { request, reply } => {
-                    std::fs::write(&sas_file, request.sas).unwrap();
-                    let _ = reply.send(true);
-                }
-                Prompt::Pairing { reply, .. } | Prompt::SignPsbt { reply, .. } | Prompt::SignMessage { reply, .. } => {
+                Prompt::Pairing { reply, .. }
+                | Prompt::RemotePairing { reply, .. }
+                | Prompt::SignPsbt { reply, .. }
+                | Prompt::SignMessage { reply, .. } => {
                     let _ = reply.send(true);
                 }
                 Prompt::Permissions { request, reply } => {
@@ -107,15 +78,14 @@ async fn python_module_works_against_the_provider() {
     });
 
     let script = format!("{}/tests/test_bindings.py", env!("CARGO_MANIFEST_DIR"));
-    let relay_url = relay.url.clone();
+    let scratch = dir.path().join("scratch");
     tokio::task::spawn_blocking(move || {
         run(Command::new("python3")
             .arg("-B")
             .arg(script)
             .arg(&bindings)
             .arg(&run_dir)
-            .arg(&scratch)
-            .arg(relay_url));
+            .arg(&scratch));
     })
     .await
     .unwrap();

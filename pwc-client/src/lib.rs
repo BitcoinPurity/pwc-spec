@@ -1,5 +1,4 @@
-//! PWC Client: PWC-CORE-001 v0.2.1 over PWC-TRANSPORT-LOCAL-001 v0.1.0 and PWC-TRANSPORT-REMOTE-001 v0.1.0
-//! (macOS and Linux).
+//! PWC Client: PWC-CORE-001 v0.2.1 over the LOCAL and REMOTE v0.1.0 transports (macOS and Linux).
 //!
 //! ```no_run
 //! # async fn example() -> Result<(), pwc_client::Error> {
@@ -43,12 +42,10 @@ pub mod remote;
 pub mod types;
 
 pub use client::{idempotency_key, Client, EventStream};
-pub use credential::{
-    Credential, CredentialStore, FileCredentialStore, FileRemotePairingStore, RemotePairing, RemotePairingStore,
-};
+pub use credential::{Credential, CredentialStore, FileCredentialStore};
 pub use error::{Error, ErrorCode, PwcError};
 pub use local::{discover, endpoint_directory, pairing_code, Connection, Endpoint};
-pub use remote::{RemoteAnswer, RemoteOffer};
+pub use remote::{RemoteConfirmation, RemotePairing, RemotePairingStore};
 pub use types::*;
 
 #[cfg(feature = "uniffi")]
