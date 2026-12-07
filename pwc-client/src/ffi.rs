@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::{Client, Credential, Endpoint, Error, EventStream, FileCredentialStore, PairParams};
+use crate::{
+    Client, Credential, Endpoint, Error, EventStream, FileCredentialStore, FileRemotePairingStore, PairParams,
+    RemoteOffer, RemotePairing,
+};
 
 // JSON crosses the boundary as text; `uniffi.toml` turns it into the language's own objects.
 uniffi::custom_type!(Value, String, {
@@ -78,8 +81,74 @@ pub fn file_credential_store(dir: String) -> Arc<dyn CredentialStore> {
     Arc::new(FileCredentialStore::new(dir))
 }
 
+/// `crate::RemotePairingStore` for implementations in another language, which take owned values.
+#[uniffi::export(with_foreign)]
+pub trait RemotePairingStore: Send + Sync {
+    fn load(&self, provider_id: String) -> Result<Option<RemotePairing>, Error>;
+    /// Replaces any pairing stored for `pairing.provider_id`.
+    fn save(&self, pairing: RemotePairing) -> Result<(), Error>;
+    fn delete(&self, provider_id: String) -> Result<(), Error>;
+}
+
+struct ForeignPairings(Arc<dyn RemotePairingStore>);
+
+impl crate::RemotePairingStore for ForeignPairings {
+    fn load(&self, provider_id: &str) -> Result<Option<RemotePairing>, Error> {
+        self.0.load(provider_id.to_string())
+    }
+
+    fn save(&self, pairing: &RemotePairing) -> Result<(), Error> {
+        self.0.save(pairing.clone())
+    }
+
+    fn delete(&self, provider_id: &str) -> Result<(), Error> {
+        self.0.delete(provider_id.to_string())
+    }
+}
+
+impl RemotePairingStore for FileRemotePairingStore {
+    fn load(&self, provider_id: String) -> Result<Option<RemotePairing>, Error> {
+        crate::RemotePairingStore::load(self, &provider_id)
+    }
+
+    fn save(&self, pairing: RemotePairing) -> Result<(), Error> {
+        crate::RemotePairingStore::save(self, &pairing)
+    }
+
+    fn delete(&self, provider_id: String) -> Result<(), Error> {
+        crate::RemotePairingStore::delete(self, &provider_id)
+    }
+}
+
+/// A store that keeps each pairing in `<dir>/<provider_id>.remote.json`, readable by the current user only.
+#[uniffi::export]
+pub fn file_remote_pairing_store(dir: String) -> Arc<dyn RemotePairingStore> {
+    Arc::new(FileRemotePairingStore::new(dir))
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemoteOffer {
+    /// See `RemoteOffer::open`.
+    #[uniffi::constructor(name = "open")]
+    pub async fn ffi_open(client_name: String, relays: Vec<String>) -> Result<RemoteOffer, Error> {
+        RemoteOffer::open(&client_name, relays).await
+    }
+
+    /// See `RemoteOffer::confirm`.
+    #[uniffi::method(name = "confirm")]
+    pub async fn ffi_confirm(&self, store: Arc<dyn RemotePairingStore>) -> Result<Arc<Client>, Error> {
+        self.confirm(Arc::new(ForeignPairings(store))).await.map(Arc::new)
+    }
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl Client {
+    /// See `Client::connect_remote`.
+    #[uniffi::constructor(name = "connect_remote")]
+    pub async fn ffi_connect_remote(provider_id: String, store: Arc<dyn RemotePairingStore>) -> Result<Client, Error> {
+        Client::connect_remote(&provider_id, Arc::new(ForeignPairings(store))).await
+    }
+
     /// See `Client::connect`.
     #[uniffi::constructor(name = "connect")]
     pub async fn ffi_connect(endpoint: Endpoint, store: Arc<dyn CredentialStore>) -> Result<Client, Error> {

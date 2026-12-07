@@ -1328,17 +1328,25 @@ dependencies = [
 name = "pwc-client"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "bitcoin",
+ "futures-util",
  "getrandom 0.2.17",
  "hmac",
  "jsonschema",
  "libc",
+ "nostr",
+ "percent-encoding",
  "pwc-provider",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "uniffi",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

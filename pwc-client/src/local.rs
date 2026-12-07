@@ -18,7 +18,7 @@ use tokio::net::UnixStream;
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::client::Client;
+use crate::client::{Client, Transport};
 use crate::credential::Credential;
 use crate::error::{Error, PwcError};
 use crate::types::{HelloInfo, PairParams, PwcEvent};
@@ -206,7 +206,7 @@ async fn read_frame(reader: &mut BufReader<OwnedReadHalf>, limit: u64) -> Option
 }
 
 /// LOCAL §4.3.
-fn rpc_error(error: &Value) -> Error {
+pub(crate) fn rpc_error(error: &Value) -> Error {
     if error["code"] == 1000 {
         return match PwcError::deserialize(&error["data"]) {
             Ok(e) => Error::Pwc(e),
@@ -392,7 +392,12 @@ impl Connection {
             client_secret: paired.client_secret,
         };
         Ok((
-            Client::new(self.link, self.hello, paired.client_id, paired.session_id),
+            Client::new(
+                Transport::Local(self.link),
+                self.hello,
+                paired.client_id,
+                paired.session_id,
+            ),
             credential,
         ))
     }
@@ -419,7 +424,8 @@ impl Connection {
         if !genuine {
             return Err(Error::ProviderAuthFailed);
         }
-        Ok(Client::new(self.link, self.hello, id.clone(), result.session_id))
+        let link = Transport::Local(self.link);
+        Ok(Client::new(link, self.hello, id.clone(), result.session_id))
     }
 }
 

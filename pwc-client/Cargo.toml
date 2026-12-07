@@ -2,7 +2,7 @@
 name = "pwc-client"
 version = "0.1.0"
 edition = "2021"
-description = "PWC Client: Core v0.2.1 over the LOCAL transport v0.1.0"
+description = "PWC Client: Core v0.2.1 over the LOCAL and REMOTE transports v0.1.0"
 license = "MIT"
 publish = false
 
@@ -11,17 +11,27 @@ publish = false
 uniffi = ["dep:uniffi"]
 
 [dependencies]
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 getrandom = "0.2"
 hmac = "0.12"
 libc = "0.2"
+nostr = { version = "0.45", default-features = false, features = ["std", "nip44", "os-rng"] }
+percent-encoding = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 uniffi = { version = "0.32", features = ["tokio"], optional = true }
+webpki-roots = "1"
 
 [dev-dependencies]
+# For the relay of the Provider's tests, which tests/common/mod.rs includes.
+bitcoin = { version = ">=0.32.8, <0.32.100" }
 jsonschema = { version = "0.30", default-features = false }
 pwc-provider = { path = "../pwc-provider" }
 tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+# test-util: the tests of the 30 seconds of a request and the 10 minutes of an offer move the clock.
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

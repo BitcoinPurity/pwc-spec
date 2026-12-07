@@ -51,4 +51,24 @@ async def main():
 asyncio.run(main())
 ```
 
+A wallet on another device is reached through Nostr relays (the REMOTE transport). The application shows the pairing URI as a QR code, and uses the pairing only after the User compared the digits:
+
+```python
+async def pair_remote():
+    pairings = pwc.file_remote_pairing_store("/home/me/.config/myapp/pwc")   # or a subclass of pwc.RemotePairingStore
+    offer = await pwc.RemoteOffer.open("My App", ["wss://relay.example.com"])
+    show_qr_code(offer.uri())
+    answer = await offer.wait()                 # the User scanned the code and approved in the wallet
+    if not user_says_the_wallet_shows(answer.sas):
+        await offer.discard()                   # and tell the User to remove the pairing in the wallet
+        return None
+    return await offer.confirm(pairings)        # a Client, used as above
+
+async def connect_remote(provider_id):
+    pairings = pwc.file_remote_pairing_store("/home/me/.config/myapp/pwc")
+    client = await pwc.Client.connect_remote(provider_id, pairings)   # raises Error.NotPaired without a pairing
+    await client.ping()                         # ErrorCode.PROVIDER_UNAVAILABLE after 30 seconds without the wallet
+    return client
+```
+
 The interface is that of the Rust library; the differences are listed in [`docs/api-contract.md`](../docs/api-contract.md). A complete program is [`tests/test_bindings.py`](tests/test_bindings.py), which `cargo test` runs against the Rust Provider.
