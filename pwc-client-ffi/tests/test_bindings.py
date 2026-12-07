@@ -1,7 +1,9 @@
-"""TASK-FFI-002: the generated Python module against the Rust Provider.
+"""TASK-FFI-002 and TASK-FFI-003: the generated Python module against the Rust Provider, over LOCAL and REMOTE.
 
-Usage: python3 test_bindings.py <directory of pwc_client.py> <endpoint directory> <scratch directory>
-Run by tests/python.rs, which starts a Provider whose prompts are approved after 200 ms.
+Usage: python3 test_bindings.py <directory of pwc_client.py> <endpoint directory> <scratch directory> <relay URL>
+Run by tests/python.rs, which starts a Provider whose prompts are approved after 200 ms. For REMOTE it pairs the
+Provider with the URI written to <scratch>/remote-uri, and writes the SAS of the wallet's prompt to
+<scratch>/remote-sas.
 """
 import asyncio
 import os
@@ -50,10 +52,6 @@ async def main():
     assert [e.provider_id for e in endpoints] == ["pwc-provider"], endpoints
     assert endpoints[0].path == os.path.join(sys.argv[2], "pwc-provider.sock")
     endpoint = endpoints[0]
-
-    remote_store = pwc.RemotePairingStore(os.path.join(sys.argv[3], "remote"), os.urandom(32))
-    await raises(pwc.Error.NotPaired, remote_store.restore())
-    remote_store.forget()
 
     store = MemoryStore()
     await raises(pwc.Error.NotPaired, pwc.Client.connect(endpoint, store))
@@ -159,7 +157,67 @@ async def main():
     assert store.credentials == {}
     e = await raises(pwc.Error.Pwc, pwc.Client.connect(endpoint, files))
     assert e[0].code == pwc.ErrorCode.UNAUTHENTICATED()
+
+    await remote(sys.argv[4], sys.argv[3])
     print("python bindings: all checks passed")
+
+
+async def remote(relay, scratch):
+    # A separate directory for each pairing; the wrapping key would be kept in the platform's key store.
+    pairings = pwc.RemotePairingStore(os.path.join(scratch, "remote"), os.urandom(32))
+    await raises(pwc.Error.NotPaired, pairings.restore())
+    pairings.forget()
+    await raises(pwc.Error.Protocol, pwc.RemoteInvitation.start("Python Test", ["https://relay.example.com"]))
+
+    # An application that gives up cancels the wait; the invitation is then over.
+    abandoned = await pwc.RemoteInvitation.start("Python Test", [relay])
+    waiting = asyncio.ensure_future(abandoned.wait())
+    await asyncio.sleep(0.2)
+    waiting.cancel()
+    await raises(asyncio.CancelledError, waiting)
+    await raises(pwc.Error.ConnectionClosed, abandoned.wait())
+
+    invitation = await pwc.RemoteInvitation.start("Python Test", [relay])
+    uri = invitation.uri()
+    assert uri.startswith("pwc-remote://") and "&name=Python%20Test" in uri, uri
+    with open(os.path.join(scratch, "remote-uri.tmp"), "w") as f:
+        f.write(uri)
+    os.rename(os.path.join(scratch, "remote-uri.tmp"), os.path.join(scratch, "remote-uri"))
+    comparison = await asyncio.wait_for(invitation.wait(), 20)
+    with open(os.path.join(scratch, "remote-sas")) as f:
+        shown_by_the_wallet = f.read()
+    matches = comparison.sas() == shown_by_the_wallet
+    assert matches and len(shown_by_the_wallet) == 6, (comparison.sas(), shown_by_the_wallet)
+    paired = await comparison.confirm_persisted(matches, pairings)
+    await raises(pwc.Error.ConnectionClosed, comparison.confirm(True))
+
+    hello = paired.hello()
+    assert hello.protocol == "pwc-remote/1" and hello.provider_id == "pwc-provider", hello
+    await paired.remote_ping()
+    assert (await paired.get_session_info()).session_id == paired.session_id()
+    assert os.stat(os.path.join(scratch, "remote", "pairing")).st_mode & 0o777 == 0o600
+    await raises(pwc.Error.Io, pairings.restore())  # the open pairing holds the store
+    await paired.close()
+    await raises(pwc.Error.ConnectionClosed, paired.remote_ping())
+
+    # after a restart of the application
+    client = await pairings.restore()
+    assert (client.client_id(), client.session_id()) == (paired.client_id(), paired.session_id())
+    e = await raises(pwc.Error.Pwc, client.get_balance(ACCOUNT))
+    assert e[0].code == pwc.ErrorCode.PERMISSION_REQUIRED(), e
+    op = await client.request_permissions(pwc.RequestPermissionsParams(
+        scopes=["balances:read", "events:read"], network="regtest", wallet_ids=None, account_ids=None,
+        expires_at=None, constraints=None, idempotency_key=pwc.idempotency_key()))
+    op = await client.wait_operation(op.operation_id, WAIT)
+    assert op.permissions_result()[0].scopes == ["balances:read", "events:read"]
+    balance = await client.get_balance(ACCOUNT)
+    assert isinstance(balance.confirmed_sats, int) and balance.confirmed_sats > 0
+
+    await client.remote_update_relays([relay])
+    await client.remote_ping()
+    await client.unpair()
+    await raises(pwc.Error.ConnectionClosed, client.remote_ping())
+    await raises(pwc.Error.NotPaired, pairings.restore())
 
 
 asyncio.run(main())

@@ -138,13 +138,13 @@ Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java
 - Platforms other than the four of the published jar are not supported. Intel Macs (macos-x86_64) are not among them: there is no build agent for them.
 - The library does not create PSBTs or signatures for a Java backend; a Java backend does that itself.
 
-# PWC LOCAL Client (Rust)
+# PWC Client (Rust)
 
 ## 1. Deliverable
 
 | Deliverable | Description |
 |---|---|
-| Library `pwc_client` | For applications and for future language SDKs: LOCAL transport (Client side), typed Core methods, credential store interface, helpers |
+| Library `pwc_client` | For applications and for future language SDKs: the LOCAL and REMOTE transports (Client side), typed Core methods, credential store interface, an encrypted REMOTE pairing store, helpers |
 
 ## 2. Features
 
@@ -176,15 +176,45 @@ Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java
 - `list_all_addresses`, `list_all_utxos` and `list_all_transactions` follow `next_cursor` to the last page.
 - `subscribe_events` returns a stream that the application reads by pulling. A reader that falls more than 256 events behind is told that events were missed.
 
+### 2.5 REMOTE transport (PWC-TRANSPORT-REMOTE-001 v0.1.0, Client side)
+
+A Client on another device than the wallet reaches it through Nostr relays. After pairing, the typed Core methods, `request`, the Operation accessors, the helpers and the event stream work as over LOCAL.
+
+Pairing:
+
+- `RemotePairing::start(name, relays)` makes a new transport key and `secret`, subscribes on the given relays (1 to 8 `wss:` URLs; `ws:` only for a loopback address), and gives the pairing URI `pwc-remote://…`. The application shows the URI as a QR code or a link; the library does not draw it.
+- `wait()` returns when the wallet answers, with the 6-digit SAS. A pairing refused in the wallet gives `USER_REJECTED`; an invitation older than 10 minutes gives `Timeout`. Dropping the invitation, or cancelling `wait`, ends it.
+- The application shows the SAS and asks the User whether the wallet shows the same digits, then passes the answer to `confirm(matches)` or `confirm_persisted(matches, store)`. A mismatch gives `ProviderAuthFailed` and discards the key; the application tells the User to remove the pairing in the wallet. No request can be sent before the confirmation.
+- An answer that does not carry the invitation's `secret`, or that arrives after the first one, is ignored.
+
+Using a pairing:
+
+- `remote_ping()` (`remote.ping`) tells whether the wallet answers.
+- A request that is not answered in 30 seconds fails with `PROVIDER_UNAVAILABLE` (retryable). The wallet may still have received it: repeat it with the same `idempotency_key`.
+- A lost relay connection is made again without the application's help.
+- `remote_update_relays(relays)` (`remote.updateRelays`) replaces the relays the Client listens on. When the Provider announces new relays of its own (`remote.relaysChanged`), the library follows them.
+- `unpair()` sends `remote.unpair` and closes. `close()` keeps a kept pairing.
+- Messages over 8192 bytes are split and reassembled (REMOTE §5.6); events are checked for signature, recipient, time window and replay (REMOTE §5.5).
+
+Keeping a pairing:
+
+- `RemotePairingStore::new(directory, wrapping_key)` keeps one pairing in a directory of the application, encrypted and authenticated under a 32-byte key that the application keeps in the platform's key store. Losing the key means pairing again.
+- `confirm_persisted` saves the pairing; `restore()` reconnects with it after a restart and checks `client_id` and `session_id` with the wallet. Relay changes are saved as they happen.
+- A successful `unpair()`, or a `session.expired` event for the session, deletes it. `forget()` deletes it without the wallet, for a wallet that is gone.
+- While a pairing is open, its store is locked; a second `restore` of the same directory fails.
+- The library never logs or prints the transport key, the wrapping key, the `secret` or a decrypted message.
+
 ## 3. Tests and continuous integration
 
 - Unit and integration tests run against a scripted Provider inside the tests, against the test kit's mock Provider, and end to end against the Rust Provider of `pwc-provider/` with its in-memory wallet.
+- The REMOTE tests use the relay of the Provider's tests (`pwc-provider/tests/common/remote.rs`), with a scripted Provider and with the Rust Provider. They cover the Client-side conformance tests R-01, R-02, R-04, R-13, R-16 and R-17, and R-12 end to end.
 - The `client` job of `.github/workflows/ci.yml` runs `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` for `pwc-client`.
 
 ## 4. Known limitations
 
-- No automatic reconnection.
-- The end-to-end tests use the Provider's in-memory wallet; no test runs against a wallet connected to a real node.
+- No automatic reconnection over LOCAL.
+- The end-to-end tests use the Provider's in-memory wallet; no test runs against a wallet connected to a real node, or over a public relay.
+- REMOTE: the MOBILE additions (`return`, `wake_url`) are not implemented; a `remote.paired` sent in parts is not accepted.
 - macOS and Linux only.
 
 # Python binding of the Client (pwc-client-ffi)
@@ -205,6 +235,7 @@ Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java
 - A failure raises `pwc_client.Error`; each variant is a subclass, such as `Error.Pwc`, `Error.NotPaired` and `Error.ConnectionClosed`. `Error.Pwc` carries the `PwcError` as `e[0]`; its `code` is an `ErrorCode`.
 - `CredentialStore` is a base class with `load`, `save` and `delete`. An exception raised by an implementation that is not a `pwc_client.Error` becomes `Error.Io` with the exception's text.
 - The result of a terminal Operation is read with the methods of `Operation`, as in Rust.
+- REMOTE: `await RemoteInvitation.start(name, relays)`, `invitation.uri()`, `await invitation.wait()` giving a `RemoteComparison`, `comparison.sas()`, `await comparison.confirm(matches)` or `await comparison.confirm_persisted(matches, store)`. `RemotePairingStore(directory, wrapping_key)` takes the key as `bytes`; `await store.restore()`, `store.forget()`. `await client.remote_ping()` and `await client.remote_update_relays(relays)`. Cancelling the task that awaits `wait()` ends the invitation.
 
 ## 3. Known limitations
 
