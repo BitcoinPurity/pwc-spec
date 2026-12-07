@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::RemotePairingStore;
 use serde_json::Value;
 
 use crate::{Client, Credential, Endpoint, Error, EventStream, FileCredentialStore, PairParams};
@@ -100,5 +101,87 @@ impl Client {
     #[uniffi::method(name = "subscribe_events")]
     pub fn ffi_subscribe_events(&self) -> Arc<EventStream> {
         Arc::new(self.subscribe_events())
+    }
+}
+
+/// A one-use REMOTE pairing invitation for language bindings.
+#[derive(uniffi::Object)]
+pub struct RemoteInvitation {
+    uri: String,
+    pending: std::sync::Mutex<Option<crate::RemotePairing>>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemoteInvitation {
+    #[uniffi::constructor]
+    pub async fn start(name: String, relays: Vec<String>) -> Result<Self, Error> {
+        let pairing = crate::RemotePairing::start(&name, &relays).await?;
+        Ok(Self {
+            uri: pairing.uri().to_owned(),
+            pending: Some(pairing).into(),
+        })
+    }
+
+    pub fn uri(&self) -> String {
+        self.uri.clone()
+    }
+
+    pub async fn wait(&self) -> Result<Arc<RemoteComparison>, Error> {
+        let pairing = self.pending.lock().unwrap().take().ok_or(Error::ConnectionClosed)?;
+        let pending = pairing.wait().await?;
+        Ok(Arc::new(RemoteComparison {
+            sas: pending.sas().to_owned(),
+            pending: Some(pending).into(),
+        }))
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct RemoteComparison {
+    sas: String,
+    pending: std::sync::Mutex<Option<crate::RemoteConfirmation>>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemoteComparison {
+    pub fn sas(&self) -> String {
+        self.sas.clone()
+    }
+
+    pub async fn confirm_persisted(
+        &self,
+        matches: bool,
+        store: Arc<crate::RemotePairingStore>,
+    ) -> Result<Arc<Client>, Error> {
+        let pending = self.pending.lock().unwrap().take().ok_or(Error::ConnectionClosed)?;
+        pending.confirm_persisted(matches, &store).map(Arc::new)
+    }
+
+    pub async fn confirm(&self, matches: bool) -> Result<Arc<Client>, Error> {
+        let pending = self.pending.lock().unwrap().take().ok_or(Error::ConnectionClosed)?;
+        pending.confirm(matches).map(Arc::new)
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl RemotePairingStore {
+    #[uniffi::constructor(name = "new")]
+    pub fn ffi_new(directory: String, wrapping_key: Vec<u8>) -> Result<Self, Error> {
+        let key = zeroize::Zeroizing::new(wrapping_key);
+        let key = key
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::Protocol("expected 32-byte wrapping key".into()))?;
+        Ok(Self::new(directory, key))
+    }
+
+    #[uniffi::method(name = "restore")]
+    pub async fn ffi_restore(&self) -> Result<Arc<Client>, Error> {
+        self.restore().await.map(Arc::new)
+    }
+
+    #[uniffi::method(name = "forget")]
+    pub fn ffi_forget(&self) -> Result<(), Error> {
+        self.forget()
     }
 }

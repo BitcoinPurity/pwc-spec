@@ -51,6 +51,10 @@ async def main():
     assert endpoints[0].path == os.path.join(sys.argv[2], "pwc-provider.sock")
     endpoint = endpoints[0]
 
+    remote_store = pwc.RemotePairingStore(os.path.join(sys.argv[3], "remote"), os.urandom(32))
+    await raises(pwc.Error.NotPaired, remote_store.restore())
+    remote_store.forget()
+
     store = MemoryStore()
     await raises(pwc.Error.NotPaired, pwc.Client.connect(endpoint, store))
     store.fail = True

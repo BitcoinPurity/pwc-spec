@@ -1137,14 +1137,21 @@ dependencies = [
 name = "pwc-client"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "getrandom 0.2.17",
  "hmac",
  "libc",
+ "nostr",
+ "percent-encoding",
+ "pwc-relay",
+ "ring",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
  "uniffi",
+ "zeroize",
 ]
 
 [[package]]
@@ -1164,21 +1171,32 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "bitcoin",
- "futures-util",
  "getrandom 0.2.17",
  "libc",
  "miniscript",
  "nostr",
  "parking_lot",
  "percent-encoding",
- "rustls",
+ "pwc-relay",
  "serde",
  "serde_json",
  "time",
  "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pwc-relay"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "nostr",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tokio",
  "tokio-tungstenite",
  "webpki-roots 1.0.12",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2177,6 +2195,9 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "zerotrie"

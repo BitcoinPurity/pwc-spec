@@ -206,7 +206,7 @@ async fn read_frame(reader: &mut BufReader<OwnedReadHalf>, limit: u64) -> Option
 }
 
 /// LOCAL §4.3.
-fn rpc_error(error: &Value) -> Error {
+pub(crate) fn rpc_error(error: &Value) -> Error {
     if error["code"] == 1000 {
         return match PwcError::deserialize(&error["data"]) {
             Ok(e) => Error::Pwc(e),

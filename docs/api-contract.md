@@ -322,7 +322,7 @@ Enums: `WalletKind`, `WalletState`, `ScriptType`, `MessageFormat` (`BIP322_SIMPL
 
 `java --enable-native-access=ALL-UNNAMED -cp <classpath> org.bitcoinpurity.pwc.provider.demo.Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...`, with the behavior of section 2.4 of the product specification, including pairing URIs on standard input. `./gradlew run --args="--approve auto"` runs it; `./gradlew installDist` writes the start script `build/install/pwc-provider-java/bin/pwc-provider-java`, which uses `JAVA_HOME`.
 
-# PWC LOCAL Client (Rust)
+# PWC Client (Rust)
 
 This section states the public interface of `pwc-client` and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.1.0-EN.md` and `pwc-schema/`, and are not repeated here.
 
@@ -339,6 +339,16 @@ This section states the public interface of `pwc-client` and the values it choos
 | Authenticate | `Connection::authenticate(&Credential) -> Result<Client>` | One attempt per connection |
 
 `Connection::open` fails with `Protocol` if the Provider chooses another protocol, sends a malformed `server_nonce`, or reports a `provider_id` different from the socket's file name.
+
+### REMOTE pairing
+
+Call `RemotePairing::start(name, &relays).await` and show `uri()` as a link or QR code. The Client subscribes before returning the URI. The invitation expires after ten minutes. Call `wait().await` to receive the first authenticated pairing offer echoing the secret. Display its six-digit `sas()` and ask the user whether the wallet shows the same digits. Pass that decision to `confirm(matches)`. A mismatch discards the key. Ask the user to remove that pairing in the wallet.
+
+The returned `Client` supports the same Core calls and event streams as LOCAL. Use `remote_ping()` for availability, `remote_update_relays(urls)` to replace the Client’s relays, and `unpair()` to revoke the pairing. The Client follows authenticated `remote.relaysChanged` notifications. Relay connections reconnect automatically. After an outage, re-query authoritative state and reuse the original idempotency key for any retried action. A request unanswered after 30 seconds returns `Error::Pwc` with code `ProviderUnavailable`.
+
+For an in-memory session use `confirm(matches)`. To resume across application launches, create a `RemotePairingStore::new(directory, &wrapping_key)` and call `confirm_persisted(matches, &store)` on the confirmation. Use a dedicated directory under the application's private data directory for each pairing. Generate a separate random 32-byte wrapping key per pairing and retain it in the platform's secure key store. Losing it requires pairing again. The library encrypts and authenticates the entire record with AES-256-GCM, writes it atomically with owner-only permissions, and takes an exclusive lock while the pairing is open.
+
+After restarting, reopen the store with the same key and call `store.restore().await`. It subscribes on the saved relays, uses the original transport key and pinned wallet key, and verifies the wallet's `client_id` and `session_id`. Ordinary close preserves the record. A successful `unpair()` deletes the saved transport key and closes the session. If the wallet was independently unpaired or permanently lost, close the Client and use `store.forget()` to delete local credentials. This offline operation only affects this device. After successful deletion, the application can also remove that pairing’s wrapping key from its keychain to protect any older backups. The UniFFI interface exposes the same store, confirmation, restore and forget operations. The relay list accepts up to eight secure WebSocket URLs, with plain WebSocket allowed on loopback for development.
 
 ## 2. Credential store
 

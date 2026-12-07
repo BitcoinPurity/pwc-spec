@@ -23,8 +23,13 @@ pub fn idempotency_key() -> String {
     hex(&random::<16>())
 }
 
+enum Transport {
+    Local(Link),
+    Remote(crate::remote::RemoteLink),
+}
+
 struct Inner {
-    link: Link,
+    link: Transport,
     hello: HelloInfo,
     client_id: String,
     session_id: String,
@@ -106,6 +111,19 @@ fn listing(account_id: &str, cursor: Option<String>, page_size: Option<u64>) -> 
 
 impl Client {
     pub(crate) fn new(link: Link, hello: HelloInfo, client_id: String, session_id: String) -> Client {
+        Self::with_transport(Transport::Local(link), hello, client_id, session_id)
+    }
+
+    pub(crate) fn from_remote(
+        link: crate::remote::RemoteLink,
+        hello: HelloInfo,
+        client_id: String,
+        session_id: String,
+    ) -> Self {
+        Self::with_transport(Transport::Remote(link), hello, client_id, session_id)
+    }
+
+    fn with_transport(link: Transport, hello: HelloInfo, client_id: String, session_id: String) -> Self {
         Client {
             inner: Arc::new(Inner {
                 link,
@@ -158,14 +176,17 @@ impl Client {
     /// A stream of the events that arrive from now on. Events reach only a Client holding `events:read`.
     pub fn subscribe_events(&self) -> EventStream {
         EventStream {
-            events: tokio::sync::Mutex::new(self.inner.link.subscribe()),
+            events: tokio::sync::Mutex::new(match &self.inner.link {
+                Transport::Local(l) => l.subscribe(),
+                Transport::Remote(l) => l.subscribe(),
+            }),
         }
     }
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export(async_runtime = "tokio"))]
 impl Client {
-    /// What the Provider said in `local.hello`.
+    /// Provider information from `local.hello` or `remote.paired`. For REMOTE, max_frame_bytes is the reassembled message limit.
     pub fn hello(&self) -> HelloInfo {
         self.inner.hello.clone()
     }
@@ -180,21 +201,45 @@ impl Client {
 
     /// Sends one request and returns its `result`. `params` must be a JSON object.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, Error> {
-        self.inner.link.request(method, params).await
+        match &self.inner.link {
+            Transport::Local(l) => l.request(method, params).await,
+            Transport::Remote(l) => l.request(method, params).await,
+        }
     }
 
-    /// Closes the connection. Grants and Operations belong to the `client_id` and survive (LOCAL §5.5).
+    /// Closes this connection. For an in-memory REMOTE pairing, call `unpair` first to revoke it in the wallet.
     pub async fn close(&self) {
-        self.inner.link.close().await;
+        match &self.inner.link {
+            Transport::Local(l) => l.close().await,
+            Transport::Remote(l) => l.close(),
+        }
     }
 
-    /// `local.unpair`: the Provider deletes the credential, revokes every grant and closes every connection of
-    /// this Client. The credential is also deleted from the store given to `connect` or `pair`.
+    /// Ends the pairing using its transport. The Provider revokes the grants and the Client discards its credential.
     pub async fn unpair(&self) -> Result<(), Error> {
+        if matches!(self.inner.link, Transport::Remote(_)) {
+            self.request("remote.unpair", json!({})).await?;
+            return Ok(());
+        }
         self.request("local.unpair", json!({})).await?;
         if let Some(store) = &self.inner.store {
             store.delete(&self.inner.hello.provider_id)?;
         }
+        Ok(())
+    }
+
+    /// Availability check over REMOTE.
+    pub async fn remote_ping(&self) -> Result<(), Error> {
+        let result = self.request("remote.ping", json!({})).await?;
+        if result != json!({}) {
+            return Err(Error::Protocol("invalid remote.ping result".into()));
+        }
+        Ok(())
+    }
+
+    /// Subscribe on the new Client relays before announcing them to the Provider.
+    pub async fn remote_update_relays(&self, relays: Vec<String>) -> Result<(), Error> {
+        self.request("remote.updateRelays", json!({"relays":relays})).await?;
         Ok(())
     }
 
