@@ -198,7 +198,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 
 | Item | Decision |
 |---|---|
-| Location | `pwc-provider/src/remote.rs` and `src/remote/` |
+| Location | `pwc-provider/src/remote.rs` and the shared `pwc-relay/` crate |
 | Nostr | The `nostr` crate 0.45 for events, Schnorr signatures and NIP-44 version 2. No encryption code of our own |
 | Relay connections | `tokio-tungstenite` 0.30 over rustls with the `ring` provider and the `webpki-roots` certificates |
 | Host interface | `remote::start(provider, provider_id, relays)` returns a `Remote`; `Remote::pair(uri)` pairs from a scanned URI and returns the `PairedClient`; dropping the `Remote` stops the transport |
@@ -226,7 +226,7 @@ Adds the Provider side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remo
 
 ### 9.3 Out of scope
 
-- The Client side of REMOTE (`pwc-client`), and the tests R-01, R-02, R-04, R-13, R-16 and R-17, which are Client tests.
+The original Provider milestone excluded the Client side. The Rust Client now implements REMOTE, including the Client checks R-01, R-02, R-04, R-13, R-16 and R-17. The following items remain outside the Provider milestone.
 - `remote.relaysChanged`: a host cannot change the relays of an existing pairing.
 - Ending pairings that were unused for some time, and `session.expired`.
 - `wake_url`, the `return` parameter and everything else of MOBILE.

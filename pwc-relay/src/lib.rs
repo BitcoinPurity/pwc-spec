@@ -1,5 +1,5 @@
 //! One WebSocket connection to a Nostr relay (NIP-01), kept open for one pairing: it publishes the pairing's
-//! events and, on the Provider's own relays, subscribes for events to the pairing's transport key.
+//! events and, on the receiving relays, subscribes for events to the pairing's transport key.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +19,8 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
-use super::KIND;
+pub const KIND: u16 = 27180;
+pub const MAX_RELAYS: usize = 8;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -48,11 +49,13 @@ const KEPT_EVENTS: usize = 32;
 const QUEUE: usize = 256;
 
 /// An event to publish.
-pub(super) struct Publish {
+pub struct Publish {
     /// The NIP-44 payload and the key it is for, from which the event is signed.
     pub content: String,
     pub recipient: PublicKey,
     pub signed: Signed,
+    /// Client RPCs cease publication when their response deadline passes.
+    pub deadline: Option<Instant>,
     /// Set once a relay of the pairing accepted the event.
     pub taken: Arc<AtomicBool>,
     /// Notified once the relay accepted the event (`OK` true).
@@ -61,7 +64,7 @@ pub(super) struct Publish {
 
 /// An event as it is sent.
 #[derive(Clone)]
-pub(super) struct Signed {
+pub struct Signed {
     id: String,
     /// The `["EVENT", …]` message.
     text: String,
@@ -69,7 +72,7 @@ pub(super) struct Signed {
 }
 
 /// Signs an event of this profile with the current time.
-pub(super) fn sign(keys: &Keys, recipient: PublicKey, content: &str) -> Signed {
+pub fn sign(keys: &Keys, recipient: PublicKey, content: &str) -> Signed {
     let event = EventBuilder::new(Kind::Custom(KIND), content)
         .tag(Tag::public_key(recipient))
         .finalize(keys)
@@ -93,6 +96,7 @@ struct Sent {
     /// Whether the relay accepted or refused it; a request to authenticate first is not an answer.
     answered: bool,
     /// How often the relay refused it as rate-limited, and whether it waits to be sent.
+    deadline: Option<Instant>,
     refusals: u32,
     waiting: bool,
 }
@@ -140,7 +144,7 @@ enum End {
 /// Keeps a connection to `url` until `publish` is closed and empty. With `listening`, it subscribes for events
 /// to `keys`: those the relay delivers go to `inbound` unverified, and `listening` is notified each time the
 /// relay has the subscription.
-pub(super) async fn run(
+pub async fn run(
     url: String,
     keys: Keys,
     listening: Option<Arc<Notify>>,
@@ -202,7 +206,11 @@ async fn session(
         if paused.is_none() && awaited.is_none() {
             if let Some(sent) = kept.iter_mut().find(|s| s.waiting) {
                 sent.waiting = false;
-                if sent.at.elapsed() > STALE {
+                if sent.deadline.is_some_and(|t| Instant::now() >= t) {
+                    sent.answered = true;
+                    continue;
+                }
+                if sent.deadline.is_none() && sent.at.elapsed() > STALE {
                     // Signed again it has another id, and a Client that has it from another relay would
                     // take it for a new one.
                     if sent.taken.load(Ordering::Relaxed) {
@@ -238,6 +246,7 @@ async fn session(
                     taken: p.taken,
                     accepted: p.accepted,
                     answered: false,
+                    deadline: p.deadline,
                     refusals: 0,
                     waiting: true,
                 });
@@ -258,13 +267,13 @@ async fn session(
                 let Message::Text(t) = m else { continue };
                 let Ok(Value::Array(m)) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                 match (m.first().and_then(Value::as_str), m.as_slice()) {
-                    (Some("EVENT"), [_, _, event]) => {
+                    (Some("EVENT"), [_, id, event]) if subscribe && id == "pwc" => {
                         if let Ok(event) = serde_json::from_value::<Event>(event.clone()) {
                             let _ = inbound.try_send(event);
                         }
                         continue;
                     }
-                    (Some("EOSE"), _) => {
+                    (Some("EOSE"), [_, id]) if id == "pwc" => {
                         if let Some(listening) = listening {
                             listening.notify_one();
                         }
@@ -330,6 +339,9 @@ async fn session(
             let Some(sent) = kept.iter().find(|s| s.id == id) else {
                 continue;
             };
+            if sent.deadline.is_some_and(|t| Instant::now() >= t) {
+                continue;
+            }
             if repeated.insert(id) && sink.send(Message::Text(sent.text.clone().into())).await.is_err() {
                 return End::Lost;
             }
@@ -338,6 +350,38 @@ async fn session(
 }
 
 /// The channel of a relay task.
-pub(super) fn channel() -> (mpsc::Sender<Publish>, mpsc::Receiver<Publish>) {
+pub fn channel() -> (mpsc::Sender<Publish>, mpsc::Receiver<Publish>) {
     mpsc::channel(QUEUE)
+}
+
+/// A relay list: 1 to `MAX_RELAYS` different `wss:` URLs. `ws:` is accepted for a loopback host only.
+pub fn relay_list(relays: &[String]) -> Result<Vec<String>, String> {
+    let mut list: Vec<String> = Vec::new();
+    for r in relays {
+        let usable = !r.contains(char::is_whitespace)
+            && RelayUrl::parse(r).is_ok_and(|u| u.scheme().is_secure() || u.is_localhost());
+        if !usable {
+            return Err(format!("{r:?} is not a wss: URL"));
+        }
+        if !list.contains(r) {
+            list.push(r.clone());
+        }
+    }
+    if list.is_empty() || list.len() > MAX_RELAYS {
+        return Err(format!("{} relays; 1 to {MAX_RELAYS} are accepted", list.len()));
+    }
+    Ok(list)
+}
+
+/// Six-digit SAS of REMOTE §4.4. The key order is always Client, then Provider.
+pub fn sas(client: &[u8; 32], provider: &[u8; 32], secret: &[u8; 16]) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::new()
+        .chain_update(b"PWC-REMOTE-1 sas\0")
+        .chain_update(client)
+        .chain_update(provider)
+        .chain_update(secret)
+        .finalize();
+    let prefix = u32::from_be_bytes(hash[..4].try_into().unwrap());
+    format!("{:06}", prefix % 1_000_000)
 }

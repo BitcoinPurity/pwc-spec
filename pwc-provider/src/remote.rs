@@ -1,6 +1,7 @@
 //! PWC-TRANSPORT-REMOTE-001 v0.1.0, Provider side: Clients on other devices, reached through Nostr relays.
 
-mod relay;
+use pwc_relay::{self as relay, relay_list};
+pub use pwc_relay::{KIND, MAX_RELAYS};
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -8,11 +9,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bitcoin::hashes::{sha256, Hash, HashEngine};
 use nostr::event::{Event, EventId, Kind};
 use nostr::key::{Keys, PublicKey, SecretKey};
 use nostr::nips::nip44;
-use nostr::types::{RelayUrl, Timestamp};
+use nostr::types::Timestamp;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,12 +25,8 @@ use crate::prompt::{RemotePairingRequest, RemotePeer};
 use crate::provider::{Outbound, PairedClient, Provider, RemoteRecord};
 use crate::types::{random_bytes, Base64, Hex, Id, Text};
 
-/// The event kind of REMOTE §5.1.
-pub const KIND: u16 = 27180;
 /// `max_message_bytes` of `remote.paired`.
 pub const MAX_MESSAGE_BYTES: usize = 1_048_576;
-/// The most relays a relay list may name.
-pub const MAX_RELAYS: usize = 8;
 /// The most requests of one pairing that may be unanswered.
 pub const MAX_OUTSTANDING: usize = 16;
 
@@ -73,38 +69,10 @@ impl fmt::Display for RemoteError {
 
 impl std::error::Error for RemoteError {}
 
-/// The short authentication string of REMOTE §4.4.
-pub fn sas(client_key: &[u8; 32], provider_key: &[u8; 32], secret: &[u8; 16]) -> String {
-    let mut engine = sha256::Hash::engine();
-    engine.input(b"PWC-REMOTE-1 sas\0");
-    engine.input(client_key);
-    engine.input(provider_key);
-    engine.input(secret);
-    let h = sha256::Hash::from_engine(engine).to_byte_array();
-    format!("{:06}", u32::from_be_bytes([h[0], h[1], h[2], h[3]]) % 1_000_000)
-}
+pub use pwc_relay::sas;
 
 fn is_lower_hex(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// A relay list: 1 to `MAX_RELAYS` different `wss:` URLs. `ws:` is accepted for a loopback host only.
-fn relay_list(relays: &[String]) -> Result<Vec<String>, String> {
-    let mut list: Vec<String> = Vec::new();
-    for r in relays {
-        let usable = !r.contains(char::is_whitespace)
-            && RelayUrl::parse(r).is_ok_and(|u| u.scheme().is_secure() || u.is_localhost());
-        if !usable {
-            return Err(format!("{r:?} is not a wss: URL"));
-        }
-        if !list.contains(r) {
-            list.push(r.clone());
-        }
-    }
-    if list.is_empty() || list.len() > MAX_RELAYS {
-        return Err(format!("{} relays; 1 to {MAX_RELAYS} are accepted", list.len()));
-    }
-    Ok(list)
 }
 
 /// A pairing URI of REMOTE §4.1.
@@ -369,6 +337,7 @@ impl Links {
                     content: content.clone(),
                     recipient: self.client_key,
                     signed: signed.clone(),
+                    deadline: None,
                     taken: taken.clone(),
                     accepted: accepted.filter(|_| i + 1 == parts.len()).cloned(),
                 });

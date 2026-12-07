@@ -26,9 +26,7 @@ pwc-provider/
 │   ├── local/
 │   │   ├── unix.rs     endpoint directory and AF_UNIX socket, peer check through SO_PEERCRED
 │   │   └── windows.rs  named pipe with first-instance flag and DACL, peer check through the process token
-│   ├── remote.rs       REMOTE transport: pairing URI, SAS, events, replay protection, parts, remote.* methods
-│   └── remote/
-│       └── relay.rs    one WebSocket connection to a relay: NIP-01 messages, NIP-42, reconnection
+│   └── remote.rs       REMOTE transport: pairing URI, events, replay protection, parts, remote.* methods
 ├── examples/
 │   └── remote_peer.rs  the relay and the REMOTE Client of the tests as a program
 └── tests/              integration tests over the Unix socket, and over a relay inside the tests
@@ -44,12 +42,12 @@ local.rs ──frames, handshake──► Provider (order of checks, grants, Ope
 remote.rs ─events, pairing────►    │
    │                               ▼
    ▼                         WalletBackend trait ◄── MemoryBackend
-remote/relay.rs ──WebSocket──► relays
+pwc-relay ──WebSocket──► relays
 ```
 
 - **local.rs** handles only the transport: endpoint, peer user, frames, the JSON-RPC envelope, the `local.*` methods and time limits. The `Endpoint` keeps the `provider_id` it was bound with and gives it to each connection for `local.hello`. After authentication it passes Core methods to `Provider::handle`.
 - **remote.rs** handles the REMOTE transport. `Remote::pair` parses the URI, asks the User, sends `remote.paired` and registers the Client. Each pairing then runs as one task: it verifies, decrypts and deduplicates incoming events, puts parts together, answers the `remote.*` methods itself and passes Core methods to `Provider::handle`; responses and events of its session go out encrypted and signed, split when large. The JSON-RPC parsing and error envelope are those of `local.rs`.
-- **remote/relay.rs** keeps one WebSocket to one relay for one pairing. It publishes that pairing's events and, on a relay the Provider listens on, subscribes for kind 27180 events to the pairing's key. It verifies nothing; `remote.rs` does. It tells `remote.rs` when the relay has the subscription (`EOSE`) and when it accepted an event (`OK` true), which `Remote::pair` waits for, and it keeps the last events until the relay answered them, so that a connection is not closed over an event the relay has not handled. `remote.rs` signs an event once for all relays and gives each connection the payload too, with a flag that the connections share and set when a relay accepted the event; a connection that sends an event more than 30 seconds late drops it when the flag is set and signs it again otherwise. It sends one event at a time, the next after the relay's answer to the one before or after 2 seconds. When the relay refuses an event as rate-limited, the connection takes nothing from its queue for 30 seconds, then sends the refused events again one at a time, and only then the queued ones; a second refusal doubles the pause and a third gives the event up.
+- **pwc-relay** keeps one WebSocket to one relay for one pairing. It publishes that pairing's events and, on a relay the Provider listens on, subscribes for kind 27180 events to the pairing's key. It verifies nothing; `remote.rs` does. It tells `remote.rs` when the relay has the subscription (`EOSE`) and when it accepted an event (`OK` true), which `Remote::pair` waits for, and it keeps the last events until the relay answered them, so that a connection is not closed over an event the relay has not handled. `remote.rs` signs an event once for all relays and gives each connection the payload too, with a flag that the connections share and set when a relay accepted the event; a connection that sends an event more than 30 seconds late drops it when the flag is set and signs it again otherwise. It sends one event at a time, the next after the relay's answer to the one before or after 2 seconds. When the relay refuses an event as rate-limited, the connection takes nothing from its queue for 30 seconds, then sends the refused events again one at a time, and only then the queued ones; a second refusal doubles the pause and a third gives the event up.
 - **Provider** is transport-independent and owns the Core semantics: order of checks, grants, the Operation state machine, idempotency, reservations, pagination cursors, event fan-out and the approval flow.
 - **WalletBackend** owns wallet data and keys: wallet and account inventory, balances, addresses, UTXOs, history, output ownership, coin selection and PSBT construction, signing, broadcast and message signing.
 

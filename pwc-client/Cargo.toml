@@ -2,7 +2,7 @@
 name = "pwc-client"
 version = "0.1.0"
 edition = "2021"
-description = "PWC Client: Core v0.2.1 over the LOCAL transport v0.1.0"
+description = "PWC Client: Core v0.2.1 over the LOCAL and REMOTE transports v0.1.0"
 license = "MIT"
 publish = false
 
@@ -11,6 +11,13 @@ publish = false
 uniffi = ["dep:uniffi"]
 
 [dependencies]
+ring = "0.17"
+rustix = { version = "1", features = ["fs"] }
+zeroize = { version = "1", features = ["serde"] }
+pwc-relay = { path = "../pwc-relay" }
+base64 = "0.22"
+nostr = { version = "0.45", default-features = false, features = ["std", "nip44", "os-rng"] }
+percent-encoding = "2"
 getrandom = "0.2"
 hmac = "0.12"
 libc = "0.2"
@@ -21,7 +28,10 @@ tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "ma
 uniffi = { version = "0.32", features = ["tokio"], optional = true }
 
 [dev-dependencies]
+bitcoin = { version = ">=0.32.8, <0.32.100", features = ["serde", "secp-recovery", "rand-std"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 jsonschema = { version = "0.30", default-features = false }
 pwc-provider = { path = "../pwc-provider" }
 tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
