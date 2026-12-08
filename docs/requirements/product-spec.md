@@ -247,7 +247,7 @@ Keeping a pairing:
 
 # Web pages through a browser extension
 
-Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestones 1 to 3 are implemented; the later milestones are planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
+Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestones 1 to 4 are implemented; milestone 5 is planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
 
 ## 1. Deliverables
 
@@ -290,6 +290,7 @@ The delegation switch, the delegator flag of the pairing prompt, the origin and 
 - Protocol behavior as `pwc-client` (section 2.5 of "PWC Client (Rust)"): signatures, NIP-44 version 2, parts, replay checks, reconnection, NIP-42, one event at a time, pauses after rate-limit refusals, 30 seconds per request.
 - Uses no DOM and no Node.js interface. All state goes through a storage interface the caller supplies, saved before it takes effect outside; `resume(storage)` continues after the process was ended.
 - Never logs a key, the `secret` or a decrypted message.
+- `close()` stops an invitation or a pairing without deleting it, as when the process ends.
 
 ## 3. Tests and continuous integration
 

@@ -435,7 +435,12 @@ pwc-client-js/
 │   ├── pairing.ts    requests, Core methods, remote.* methods, events, delegated sessions
 │   └── errors.ts     PwcError and the library's own errors
 └── test/            node:test: vectors, a scripted Provider, end to end against the Rust demo binary
+    ├── vectors/      the official NIP-44 version 2 vectors; an event signed by pwc-provider
+    ├── fake-socket.ts a WebSocket whose relay side a test scripts
+    └── scripted.ts   relays and a Provider scripted in the tests, a storage in memory
 ```
+
+- Records in `Storage`: `pwc/index` lists the invitations and pairings; `pwc/invitation/<key>` and `pwc/pairing/<key>`, named by the Client's transport public key, hold one each. An invitation keeps the wallet's answer once it arrived, so that a restart shows the same SAS; a pairing keeps the fields of `remote.paired`, its relays, a relay change not yet acknowledged, the event ids of the last 600 seconds and the open delegated sessions. Changes to one storage are made one at a time, so the index stays whole.
 
 - Every state change goes to `Storage` first and takes effect outside afterwards, so that a process ended at any point resumes in a state the Provider agrees with. `resume(storage)` reads the records, opens the connections and continues.
 - `pairing.ts` keeps the outstanding requests in memory only: after a restart the caller repeats them with the same `idempotency_key`.

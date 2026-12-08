@@ -14,7 +14,7 @@ A browser extension can be built on `pwc-client-js`: a delegator pairing, delega
   - `UNAUTHENTICATED` for a `delegate_id` is reported, and the session is forgotten
 - `test/e2e.test.ts`, against the Rust demo binary started with `--approve auto --delegation --loopback-relay-port 0`, through its loopback relay:
   - pairing with the SAS of its prompt, Core methods, events, unpairing
-  - a delegator pairing; two origins with their own grants; the origin in the prompt; a private principal; revocation seen as `UNAUTHENTICATED`
+  - a delegator pairing; two origins with their own grants; the origin in the prompt; a private principal; a delegated session that ended seen as `UNAUTHENTICATED`. Revocation of an origin by the User has no command in the demo binary; `pwc-provider/tests/remote_delegation.rs` shows that it gives `session.expired`, then `UNAUTHENTICATED`
   - a restart from the storage, and a request repeated with the same `idempotency_key` giving one Operation
 
 ## Implementation
