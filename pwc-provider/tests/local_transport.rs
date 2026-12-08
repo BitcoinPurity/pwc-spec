@@ -108,7 +108,7 @@ async fn hello_result_and_fresh_nonces() {
     let b = h.connect().await.hello().await;
     assert_eq!(a["protocol"], "pwc-local/1");
     assert_eq!(a["provider_id"], h.provider_id.as_str());
-    assert_eq!(a["delegation"], false);
+    assert!(a.get("delegation").is_none());
     assert!(a["max_frame_bytes"].as_u64().unwrap() >= 1_048_576);
     assert_ne!(a["server_nonce"], b["server_nonce"]);
 }
@@ -300,12 +300,12 @@ async fn pairing_prompts_rate_limited_per_peer() {
 }
 
 #[tokio::test]
-async fn delegator_pairing_not_implemented() {
+async fn delegator_parameter_of_v010_refused() {
     let mut h = Harness::start(Config::default()).await;
     let mut c = h.connect().await;
     c.hello().await;
     let params = json!({"client_name": "Bridge", "pairing_code": "111111", "delegator": true});
-    assert_eq!(c.fails("local.pair", params).await, "UNSUPPORTED_OPERATION");
+    assert_eq!(c.fails("local.pair", params).await, "INVALID_ARGUMENT");
     h.no_prompt().await;
 }
 

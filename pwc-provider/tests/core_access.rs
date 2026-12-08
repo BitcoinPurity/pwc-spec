@@ -393,10 +393,9 @@ async fn l18_l19_error_mapping() {
         v["error"]["data"],
         json!({"code": "PERMISSION_REQUIRED", "message": "Scope utxos:read is required"})
     );
-    assert_eq!(
-        code(&c.call("local.openDelegate", json!({})).await),
-        "UNSUPPORTED_OPERATION"
-    );
+    for method in ["local.openDelegate", "local.delegated", "local.closeDelegate"] {
+        assert_eq!(code(&c.call(method, json!({})).await), "UNSUPPORTED_METHOD");
+    }
 }
 
 #[tokio::test]

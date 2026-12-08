@@ -17,7 +17,7 @@ Requirements: `input/requirements.md`. Each task writes its failing tests first,
 
 Test files are in `pwc-provider/tests/`. C-15 and C-54 (an accepted and a repeated broadcast) need a signed transaction and are checked by the end-to-end test in `core_sign.rs`.
 
-Not applicable: C-21 (no external signer), L-13 (a Client-side test), L-29 to L-34 (delegation over LOCAL, removed in LOCAL v0.2.0; until TASK-033, `core_access.rs` checks that `local.openDelegate` gives `UNSUPPORTED_OPERATION`). L-02 needs a second operating-system user and remains a manual test. L-24 is covered on Windows by `tests/windows_pipe.rs` (TASK-018), except a pipe created by another user, which needs a second user and remains manual.
+Not applicable: C-21 (no external signer), L-13 (a Client-side test), L-29 to L-34 (delegation over LOCAL, removed in LOCAL v0.2.0; `core_access.rs` checks that its methods are unknown). L-02 needs a second operating-system user and remains a manual test. L-24 is covered on Windows by `tests/windows_pipe.rs` (TASK-018), except a pipe created by another user, which needs a second user and remains manual.
 
 ## Java Provider SDK
 
@@ -76,8 +76,8 @@ Requirements: `input/requirements.md`, "Web pages through a browser extension ov
 
 | Task | Title | Milestone | Tests covered | Status |
 |---|---|---|---|---|
-| [TASK-032](TASK-032.md) | Specifications for delegation over REMOTE and loopback relays | M30 | — | Awaiting decisions P-1 to P-5 |
-| [TASK-033](TASK-033.md) | Remove the LOCAL delegation stubs (if P-3 is adopted) | M31 | — | Planned |
+| [TASK-032](TASK-032.md) | Specifications for delegation over REMOTE and loopback relays | M30 | — | Done |
+| [TASK-033](TASK-033.md) | Remove the LOCAL delegation stubs | M31 | — | Done |
 | [TASK-034](TASK-034.md) | Delegator pairing and delegated sessions | M31 | R-19 to R-25, R-27, R-30 to R-32; R-33 (Provider side) | Planned |
 | [TASK-035](TASK-035.md) | Delegated principals in the host interface and the saved state | M31 | R-20 (after a restart), R-28, R-29 | Planned |
 | [TASK-036](TASK-036.md) | Loopback relay crate | M32 | R-34 to R-38 | Planned |

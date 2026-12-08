@@ -681,7 +681,6 @@ pub struct HelloInfo {
     pub provider_id: String,
     pub provider: LocalProvider,
     pub max_frame_bytes: u64,
-    pub delegation: bool,
 }
 
 /// Parameters of `local.pair` (LOCAL §5.3). `pairing_code` comes from `pairing_code()` and is shown to the User

@@ -6,11 +6,10 @@ This document states the interface of this implementation and the values it choo
 
 | Item | Value |
 |---|---|
-| Transport | LOCAL v0.1.0, protocol `pwc-local/1` |
+| Transport | LOCAL v0.2.0, protocol `pwc-local/1` |
 | `provider_id` | The id passed to `local::bind` or `local::bind_pipe`, reported by `local.hello`; `PROVIDER_ID` (`pwc-provider`) for the demo binary |
 | Endpoint | macOS and Linux: `<endpoint directory>/pwc-provider.sock`; directory 0700, socket 0600. Windows: `\\.\pipe\pwc-<sid>-pwc-provider`, first instance with `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, byte mode, DACL `D:P(A;;GA;;;<sid>)` |
 | `max_frame_bytes` | 1048576 |
-| `delegation` | `false` |
 | JSON-RPC errors | `-32700` for a parse error; `-32600` for an invalid request, a batch or a duplicate outstanding id; `1000` for everything else, with the complete `PwcError` as `data` and `message` equal to `data.message` |
 
 ### 1.1 `local.*` methods
@@ -18,10 +17,9 @@ This document states the interface of this implementation and the values it choo
 | Method | Connection state | Notes |
 |---|---|---|
 | `local.hello` | New | Must be the first request. Without a common protocol: `UNSUPPORTED_OPERATION`, then close. Malformed parameters: `INVALID_ARGUMENT`, connection kept |
-| `local.pair` | After hello | One pairing prompt per connection; a second request gets `RATE_LIMITED`. `delegator: true` gets `UNSUPPORTED_OPERATION` without a prompt |
+| `local.pair` | After hello | One pairing prompt per connection; a second request gets `RATE_LIMITED`. An unknown member, such as `delegator` of LOCAL v0.1.0, gets `INVALID_ARGUMENT` without a prompt |
 | `local.authenticate` | After hello | One attempt per connection. Failure: `UNAUTHENTICATED` with fixed content, answered after 100 ms, then close. Malformed parameters: `INVALID_ARGUMENT`, then close |
 | `local.unpair` | Authenticated | Answers `{"unpaired": true}`, then closes every connection of the Client |
-| `local.openDelegate`, `local.delegated`, `local.closeDelegate` | Authenticated | `UNSUPPORTED_OPERATION` |
 
 Other rules:
 
@@ -400,7 +398,7 @@ Every function is `async`, takes `&self` and returns `Result<_, Error>`.
 | `operation.get` | `get_operation(operation_id)` | `Operation` |
 | `operation.cancel` | `cancel_operation(operation_id, idempotency_key)` | `Operation` |
 
-`request(method, params) -> Result<Value>` sends any method, including `vendor.*` extensions and the delegation methods of LOCAL §5.8. `params` must be a JSON object.
+`request(method, params) -> Result<Value>` sends any method, including `vendor.*` extensions. `params` must be a JSON object.
 
 Result of a terminal Operation:
 
@@ -475,7 +473,7 @@ An accessor returns `Pwc(error)` for an Operation in state `rejected`, `expired`
 | Change relays | `Client::remote_update_relays(relays) -> Result<()>` | `remote.updateRelays` |
 | Unpair | `Client::unpair() -> Result<()>` | `remote.unpair`; deletes a kept pairing and closes |
 
-`Client::hello()` over REMOTE: `protocol` is `pwc-remote/1`, `max_frame_bytes` is the Provider's `max_message_bytes`, `delegation` is `false`. `client_id()` and `session_id()` are those of `remote.paired`. Sections 3 and 4 hold unchanged.
+`Client::hello()` over REMOTE: `protocol` is `pwc-remote/1`, `max_frame_bytes` is the Provider's `max_message_bytes`. `client_id()` and `session_id()` are those of `remote.paired`. Sections 3 and 4 hold unchanged.
 
 ### 7.2 Errors
 

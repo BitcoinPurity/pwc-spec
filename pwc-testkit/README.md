@@ -24,4 +24,4 @@ python3 local_runner.py --socket /tmp/pwc-test/mockwallet.sock --pair --allow-de
 python3 check_family.py ../specs
 ```
 
-Against the mock Provider the runner passes all 16 automatable tests and lists 18 as `manual`.
+Against the mock Provider the runner passes all 16 automatable tests and lists 12 as `manual`.

@@ -75,7 +75,7 @@ python3 pwc-testkit/check_psbt_fixtures.py <path-to-embit/src>
 python3 pwc-testkit/local_runner.py --socket <endpoint> --pair [--allow-destructive] --report report.json
 ```
 
-The scripts need Python 3.10 or later; the schema check also needs the `jsonschema` and `referencing` packages. Against the mock Provider, `local_runner.py` passes all 16 automatable tests and lists the remaining 18 as `manual`.
+The scripts need Python 3.10 or later; the schema check also needs the `jsonschema` and `referencing` packages. Against the mock Provider, `local_runner.py` passes all 16 automatable tests and lists the remaining 12 as `manual`.
 
 ## 5. Test procedures
 
@@ -112,7 +112,7 @@ A report is a JSON object:
 ```json
 {
   "suite": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §11",
-  "runner": "local_runner.py 0.1.0",
+  "runner": "local_runner.py 0.2.0",
   "implementation": {"name": "PurityWallet", "version": "1.2.0"},
   "classes": ["P-CORE", "P-LOCAL"],
   "target": "/run/user/1000/pwc/puritywallet.sock",
@@ -154,7 +154,7 @@ A report supporting a claim MUST contain no `skip` or `manual` outcomes: every s
 ### A.1 Changes from v0.1.0
 
 - **Classes:** added P-REMOTE-DELEGATION, P-LOOPBACK-RELAY and C-REMOTE-DELEGATION; P-REMOTE and C-REMOTE include R-33; X-BRIDGE is an extension that is a REMOTE delegator Client, without a bridge host; removed P-LOCAL-DELEGATION, whose tests LOCAL v0.2.0 removed.
-- **Test kit:** the transport schemas and the registry carry the new versions.
+- **Test kit:** the transport schemas and the registry carry the new versions. `local_runner.py` 0.2.0 runs the tests of LOCAL v0.2.0 and no longer lists the delegation tests it removed; the mock Provider and the minimal Client no longer send `delegation` and `delegator`.
 
 ---
 

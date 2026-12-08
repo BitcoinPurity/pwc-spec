@@ -152,7 +152,7 @@ Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java
 
 - `endpoint_directory()` gives the endpoint directory of LOCAL §3.2; `discover(dir)` lists the `*.sock` files in it as endpoints.
 - Before connecting, the endpoint directory must belong to the current user and grant nothing to group or others; otherwise the library does not connect.
-- `Connection::open` connects and sends `local.hello`. The Provider's name, version, `max_frame_bytes` and `delegation` are available from the connection.
+- `Connection::open` connects and sends `local.hello`. The Provider's name, version and `max_frame_bytes` are available from the connection. A `delegation` member sent by a Provider of LOCAL v0.1.0 is ignored.
 
 ### 2.2 Pairing and authentication
 

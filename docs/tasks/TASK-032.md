@@ -23,4 +23,4 @@ Step 1 of "Web pages through a browser extension over REMOTE" in `input/requirem
 ## Acceptance criteria
 
 - `input/requirements.md`, "Web pages through a browser extension over REMOTE", §5.1
-- The Specification Owner has decided P-1 to P-5 of its §3
+- The Specification Owner adopted P-1 to P-5 of its §3 on 2026-12-08

@@ -459,17 +459,17 @@ Lets a web page use a wallet through a browser extension: web page → (BROWSER 
 | Client guide | A section on JavaScript over REMOTE. Its example is a file of `pwc-client-js/` that a test runs against the Rust Provider; the guide quotes it |
 | Conformance | §3 lists the new files, §4 how to run them, and the numbers of automated and manual tests are updated |
 
-## 3. Decisions pending
+## 3. Decisions taken
 
-Proposed below, to be decided by the Specification Owner. The drafts of `specs/` already follow the proposals.
+The Specification Owner adopted every proposal below on 2026-12-08; `specs/` follows them.
 
-| ID | Question | Proposal | Reason | Alternative |
+| ID | Question | Decision | Reason | Alternative not taken |
 |---|---|---|---|---|
 | P-1 | How the extension learns the address of a wallet's loopback relay | A default address `ws://127.0.0.1:27180` in PWC-REGISTRY-001, changeable in the wallet and in the extension. A Provider whose port is taken MAY use the relay already listening there | Pairing needs no extra step in the usual case; the extension subscribes there before showing the URI. 27180 is the REMOTE event kind, easy to recognize. A relay that another program or user runs on the port can only delay messages and see what any relay sees (REMOTE §10) | The User types the address into the extension; or the extension tries a list of ports |
 | P-2 | Several paired wallets in BROWSER | One `pwc:announceProvider` per paired wallet, each with its own `uuid` and `PwcProvider`; requests on it go to that wallet only | It is the discovery pattern BROWSER already has (§4.1): the page lets the User choose, and no extra extension dialog is needed per website | One announcement, and the extension asks the User which wallet each origin uses. Pages then cannot learn how many wallets are paired, or their names |
 | P-3 | LOCAL §5.8 and L-29 to L-34 | Remove them (LOCAL 0.2.0). Then, before milestone 1, also remove the stubs: in `pwc-provider` the answers to the three `local.*` delegation methods, `delegation` in `local.hello` and the handling of `delegator`; in `pwc-testkit` those of the mock Provider, the minimal Client and the runner; and `HelloInfo.delegation` of `pwc-client` and its Python binding, which would otherwise wait for a member the Provider no longer sends | With bridges on REMOTE nothing uses it, and nothing implements it | Keep §5.8 as an optional, unimplemented part of LOCAL, and change only BROWSER |
 | P-4 | Cryptography of `pwc-client-js` | `@noble/curves` (secp256k1, BIP-340), `@noble/hashes` (SHA-256, HMAC, HKDF) and `@noble/ciphers` (ChaCha20): three audited packages without dependencies. NIP-44 version 2 is put together from them as NIP-44 specifies, and checked against the full official vector set | Fewest dependencies | `nostr-tools`, which implements NIP-44 and events itself, at the cost of about seven packages |
-| P-5 | Additions to the brief, to confirm or drop | The loopback relay also refuses `Origin: null`; it refuses subscriptions without kind 27180 and a `#p` key; prompts are rate-limited across one delegator's principals; an unknown `delegate_id` gives `UNAUTHENTICATED`, and `session.expired` precedes the end of a delegated session; the loopback `ws:` URLs are a MUST, not a MAY | `null` is the origin of sandboxed frames and `file:` pages; without a `#p` key any local process could watch all traffic; one website can use many origins; an extension has to know when to open a session again; extensions and wallets of different vendors must agree on the URLs | — |
+| P-5 | Additions to the brief | The loopback relay also refuses `Origin: null`; it refuses subscriptions without kind 27180 and a `#p` key; prompts are rate-limited across one delegator's principals; an unknown `delegate_id` gives `UNAUTHENTICATED`, and `session.expired` precedes the end of a delegated session; the loopback `ws:` URLs are a MUST, not a MAY | `null` is the origin of sandboxed frames and `file:` pages; without a `#p` key any local process could watch all traffic; one website can use many origins; an extension has to know when to open a session again; extensions and wallets of different vendors must agree on the URLs | — |
 
 ## 4. Out of scope
 
