@@ -2,7 +2,10 @@ package org.bitcoinpurity.pwc.provider;
 
 import java.time.Duration;
 
-/** Timeouts and limits of a Provider. {@link #defaults()} gives the values of the Rust library. */
+/**
+ * Timeouts and limits of a Provider. {@link #defaults()} gives the values of the Rust library. {@code delegation}
+ * lets REMOTE Clients pair as delegators, which act on behalf of websites (REMOTE §4.6); it is off by default.
+ */
 public record Config(
         String providerName,
         String providerVersion,
@@ -16,7 +19,8 @@ public record Config(
         RateLimit authFailureLimit,
         Duration authFailureDelay,
         RateLimit promptLimit,
-        int eventBuffer) {
+        int eventBuffer,
+        boolean delegation) {
 
     public static Config defaults() {
         return Native.defaultConfig();
@@ -40,6 +44,7 @@ public record Config(
         private Duration authFailureDelay;
         private RateLimit promptLimit;
         private int eventBuffer;
+        private boolean delegation;
 
         private Builder(Config c) {
             providerName = c.providerName;
@@ -55,6 +60,7 @@ public record Config(
             authFailureDelay = c.authFailureDelay;
             promptLimit = c.promptLimit;
             eventBuffer = c.eventBuffer;
+            delegation = c.delegation;
         }
 
         public Builder providerName(String v) {
@@ -122,6 +128,11 @@ public record Config(
             return this;
         }
 
+        public Builder delegation(boolean v) {
+            delegation = v;
+            return this;
+        }
+
         public Config build() {
             return new Config(
                     providerName,
@@ -136,7 +147,8 @@ public record Config(
                     authFailureLimit,
                     authFailureDelay,
                     promptLimit,
-                    eventBuffer);
+                    eventBuffer,
+                    delegation);
         }
     }
 }

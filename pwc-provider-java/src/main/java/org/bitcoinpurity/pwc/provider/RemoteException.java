@@ -5,7 +5,10 @@ public final class RemoteException extends Exception {
     private static final long serialVersionUID = 1L;
 
     public enum Kind {
-        /** A relay is not a {@code wss:} URL, or the list is empty or too long. */
+        /**
+         * A relay is not a {@code wss:} URL or a {@code ws:} URL on a loopback host, or the list is empty or too
+         * long.
+         */
         INVALID_RELAY,
         /** The pairing URI is malformed or of a version this Provider does not support. */
         INVALID_URI,

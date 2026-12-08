@@ -1,6 +1,8 @@
 package org.bitcoinpurity.pwc.provider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,7 @@ class ConfigTest {
         assertEquals(Duration.ofMillis(100), c.authFailureDelay());
         assertEquals(new RateLimit(10, Duration.ofSeconds(60)), c.promptLimit());
         assertEquals(1024, c.eventBuffer());
+        assertFalse(c.delegation());
         assertEquals(Limits.defaults(), c.limits());
     }
 
@@ -44,6 +47,7 @@ class ConfigTest {
         assertEquals(8, c.eventBuffer());
         assertEquals(Config.defaults().toBuilder().providerName("Host wallet").eventBuffer(8).build(), c);
         assertEquals(Config.defaults().approvalTimeout(), c.approvalTimeout());
+        assertTrue(c.toBuilder().delegation(true).build().delegation());
 
         Limits l = Limits.defaults().toBuilder().maxPageSize(10).build();
         assertEquals(10, l.maxPageSize());

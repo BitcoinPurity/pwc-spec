@@ -107,7 +107,7 @@ The `limits` values are in `docs/api-contract.md`.
 
 ## 6. Java Provider SDK
 
-Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java SDK is a JNI binding of the library above: every protocol behavior, value and limit in sections 2 to 5 applies unchanged.
+Kept consistent with `input/requirements.md` §5 to §9 and, for version 0.4.0, "Web pages through a browser extension over REMOTE" §2.4. Version 0.4.0. The Java SDK is a JNI binding of the library above: every protocol behavior, value and limit in sections 2 to 5 applies unchanged.
 
 ### 6.1 Deliverables
 
@@ -120,14 +120,15 @@ Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java
 
 ### 6.2 Features
 
-- **Provider**: created from a `WalletBackend`, a `Config` and a `PromptHandler`, or restored from a snapshot. `saveState`, `pairedClients`, `grants`, `revokeGrant`, `unpairClient` and `notify` behave as their Rust counterparts.
+- **Provider**: created from a `WalletBackend`, a `Config` and a `PromptHandler`, or restored from a snapshot. `saveState`, `pairedClients`, `grants`, `revokeGrant`, `unpairClient`, `notify`, `delegatedPrincipals` and `revokeDelegated` behave as their Rust counterparts.
 - **Config**: `Config.defaults()` returns the Rust `Config::default()` values, read from the native library; a builder changes single fields.
 - **LOCAL server**: `LocalServer.start` binds the endpoint as in section 2.1 and serves in the background; `close` stops accepting and removes the socket file. Connections already open keep running until the Client closes them, as in Rust.
 - **REMOTE server**: `RemoteServer.start` serves the Provider's REMOTE pairings as in section 2.6; `pair` takes a pairing URI, blocks while the User decides, and returns the `PairedClient` or throws a `RemoteException` that tells why not. `close` closes the relay connections and ends the calls of `pair` that are waiting; the pairings stay in the Provider's state.
+- **Delegation and loopback relay**: as section 2.3 of "Web pages through a browser extension".
 - **Prompts**: each prompt reaches the `PromptHandler` on one dedicated thread, in order. The handler may answer at once or later, from any thread. `isWithdrawn()` tells whether the Provider withdrew it. A prompt that is never answered is refused when it is garbage-collected; a handler that throws refuses its prompt.
 - **Java backend**: a host implements `WalletBackend` in Java with Java types, byte arrays and hex strings. An exception thrown by a backend method that can fail becomes the request's error: `PwcException` keeps its code, message, details and `retryable`; any other exception gives `INTERNAL_ERROR`. A method that cannot fail in the Rust trait (`wallets`, `account`, `addresses`, `ownsScript`, `isUnspent`, `feeEstimate`, `ownedOutput`) is treated as returning nothing when it throws, and the exception is printed.
 - **In-memory backend**: `MemoryBackend.demo()` and all the simulation controls of section 2.3. It implements `WalletBackend`, so a host can wrap it; passed to a Provider directly, it is used without Java callbacks.
-- **Resources**: `Provider`, `LocalServer`, `RemoteServer` and `MemoryBackend` are `AutoCloseable`; native memory is also released when they are garbage-collected.
+- **Resources**: `Provider`, `LocalServer`, `RemoteServer`, `LoopbackRelay` and `MemoryBackend` are `AutoCloseable`; native memory is also released when they are garbage-collected.
 
 ### 6.3 Requirements on the host
 
@@ -246,7 +247,7 @@ Keeping a pairing:
 
 # Web pages through a browser extension
 
-Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestones 1 and 2 are implemented; the later milestones are planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
+Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestones 1 to 3 are implemented; the later milestones are planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
 
 ## 1. Deliverables
 
@@ -294,5 +295,6 @@ The delegation switch, the delegator flag of the pairing prompt, the origin and 
 
 - Milestone 1: tests R-19 to R-25, R-27 to R-32 and the Provider side of R-33, driven by the REMOTE Client of the Provider's tests, and a test for each rule of section 2.1.
 - Milestone 2: R-34 to R-38, and pairing and requests between `pwc-client` and `pwc-provider` through the relay. The tests that used the plain test relay, and `remote_peer`, use the loopback relay; a recording relay of the tests remains for those that look at what a relay accepted. A new CI job `loopback-relay`.
+- Milestone 3: the Java tests start and stop a loopback relay and pair through it with `remote_peer --delegator`, which opens a delegated session, has a permission request prompted with its origin, and closes it; every new method of the SDK; the demo program with `--delegation` and `--loopback-relay-port`. The existing `java-sdk` jobs run them on the four platforms; the tests that start the demo program are skipped on Windows, where it has no `--dir`.
 - Milestone 4: the test kit's vectors, the official NIP-44 vectors, the Client tests R-01, R-02, R-04, R-13, R-16, R-17, R-26 and the Client side of R-33, and end-to-end tests through the loopback relay against the Rust demo binary. A new CI job `client-js`.
 - BROWSER tests B-01 to B-21 need a browser and an extension and are not run here.

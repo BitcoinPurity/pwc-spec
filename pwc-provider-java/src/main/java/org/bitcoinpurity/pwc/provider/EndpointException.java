@@ -2,7 +2,7 @@ package org.bitcoinpurity.pwc.provider;
 
 import java.nio.file.Path;
 
-/** The LOCAL endpoint could not be opened. */
+/** The LOCAL endpoint or a {@link LoopbackRelay} could not be opened. */
 public final class EndpointException extends Exception {
     private static final long serialVersionUID = 1L;
 
@@ -28,6 +28,7 @@ public final class EndpointException extends Exception {
         return kind;
     }
 
+    /** The socket path or pipe name; empty for a loopback relay. */
     public Path path() {
         return path;
     }

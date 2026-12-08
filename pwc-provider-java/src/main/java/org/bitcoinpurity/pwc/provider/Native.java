@@ -76,6 +76,10 @@ final class Native {
 
     static native void providerUnpairClient(long provider, String clientId);
 
+    static native List<DelegatedPrincipal> providerDelegatedPrincipals(long provider, String clientId);
+
+    static native boolean providerRevokeDelegated(long provider, String clientId);
+
     static native void providerNotify(long provider, BackendEvent event);
 
     // LOCAL server
@@ -96,6 +100,14 @@ final class Native {
     static native PairedClient remotePair(long remote, String uri) throws RemoteException;
 
     static native void remoteClose(long remote);
+
+    // Loopback relay
+
+    static native long loopbackStart(int port) throws EndpointException;
+
+    static native String loopbackUrl(long relay);
+
+    static native void loopbackClose(long relay);
 
     // Prompts
 

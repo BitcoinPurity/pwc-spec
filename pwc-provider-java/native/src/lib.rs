@@ -3,6 +3,7 @@
 
 mod backend;
 mod convert;
+mod loopback;
 mod memory;
 mod prompts;
 mod provider;
@@ -174,7 +175,7 @@ fn config_to_java<'l>(env: &mut JNIEnv<'l>, c: &Config) -> Result<JObject<'l>> {
         env,
         "Config",
         &format!(
-            "({STRING}{STRING}L{PKG}Limits;{DURATION}{DURATION}{DURATION}{DURATION}{DURATION}{rl}{rl}{DURATION}{rl}I)V"
+            "({STRING}{STRING}L{PKG}Limits;{DURATION}{DURATION}{DURATION}{DURATION}{DURATION}{rl}{rl}{DURATION}{rl}IZ)V"
         ),
         &[
             (&name).into(),
@@ -190,6 +191,7 @@ fn config_to_java<'l>(env: &mut JNIEnv<'l>, c: &Config) -> Result<JObject<'l>> {
             (&auth_delay).into(),
             (&prompt_limit).into(),
             JValue::Int(buffer),
+            JValue::Bool(c.delegation.into()),
         ],
     )
 }
@@ -229,7 +231,7 @@ pub(crate) fn config_from_java(env: &mut JNIEnv, c: &JObject) -> Result<Config> 
         auth_failure_limit: rate_limit_field(env, c, "authFailureLimit")?,
         auth_failure_delay: duration_field(env, c, "authFailureDelay")?,
         prompt_limit: rate_limit_field(env, c, "promptLimit")?,
-        delegation: false,
+        delegation: bool_field(env, c, "delegation")?,
         event_buffer: usize::try_from(event_buffer)
             .ok()
             .filter(|b| *b > 0)

@@ -82,7 +82,7 @@ Requirements: `input/requirements.md`, "Web pages through a browser extension ov
 | [TASK-035](TASK-035.md) | Delegated principals in the host interface and the saved state | M31 | R-20 (after a restart), R-28, R-29 | Done |
 | [TASK-036](TASK-036.md) | Loopback relay crate | M32 | R-34 to R-38 | Done |
 | [TASK-037](TASK-037.md) | Loopback relay in the demo binary, the tests and `remote_peer` | M32 | REMOTE §5.7 | Done |
-| [TASK-038](TASK-038.md) | Delegation and the loopback relay in the Java Provider SDK 0.4.0 | M33 | — | Planned |
+| [TASK-038](TASK-038.md) | Delegation and the loopback relay in the Java Provider SDK 0.4.0 | M33 | — | Done |
 | [TASK-039](TASK-039.md) | JavaScript in the Client guide, and the conformance counts | M35 | — | Planned |
 
 Not applicable here: R-26 is a test of the Client side (TASK-JS-004). B-01 to B-21 need a browser and an extension, which this repository does not contain.

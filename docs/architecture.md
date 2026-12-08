@@ -371,7 +371,7 @@ Asynchronous methods are exported with UniFFI's Tokio support: the library runs 
 
 # Web pages through a browser extension
 
-Sections 1 and 2 are implemented; the other sections are the planned design. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
+Sections 1 to 3 are implemented; the other sections are the planned design. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
 
 ```text
 web page ──BROWSER page interface──► extension (pwc-client-js, delegator pairing)
@@ -414,8 +414,9 @@ pwc-loopback-relay/
 
 ## 3. Java Provider SDK 0.4.0 (milestone 3)
 
-- `native/src/provider.rs`: the delegation member of `Config`, `delegatedPrincipals`, `revokeDelegated`; `native/src/prompts.rs`: `delegator` of the REMOTE pairing prompt and `delegation` of the requester; a new `native/src/loopback.rs` for `LoopbackRelay`.
-- Java: `Delegation`, `DelegatedPrincipal` and `LoopbackRelay` are new; `Config`, `RemotePairingPrompt`, `Requester`, `PairedClient`, `Provider` and `RemoteException` gain members.
+- `native/src/lib.rs`: the delegation member of `Config`; `native/src/provider.rs`: `delegator` of `PairedClient`, `delegatedPrincipals`, `revokeDelegated`; `native/src/prompts.rs`: `delegator` of the REMOTE pairing prompt, an extra argument of its constructor only, and `delegation` of the requester; a new `native/src/loopback.rs` for `LoopbackRelay`, which keeps the Rust `LoopbackRelay` behind its handle and runs `start` and `close` on the library's runtime. The JNI crate depends on `pwc-loopback-relay`.
+- Java: `Delegation`, `DelegatedPrincipal` and `LoopbackRelay` are new; `Config`, `RemotePairingPrompt`, `Requester`, `PairedClient`, `Provider` and `RemoteException` gain members. A taken port is an `EndpointException` of kind `IO` with an empty path.
+- `pwc-provider/examples/remote_peer.rs`: `--delegator`, for the Java tests.
 
 ## 4. `pwc-client-js` (milestone 4)
 

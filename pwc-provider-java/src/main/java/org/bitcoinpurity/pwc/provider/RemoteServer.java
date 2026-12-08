@@ -20,9 +20,9 @@ public final class RemoteServer implements AutoCloseable {
     }
 
     /**
-     * Serves the pairings in the Provider's state and lets it make new ones. {@code relays} are the {@code wss:}
-     * relays the Provider listens on for new pairings, at most 8; an existing pairing keeps the relays it was
-     * made with.
+     * Serves the pairings in the Provider's state and lets it make new ones. {@code relays} are the relays the
+     * Provider listens on for new pairings, at most 8: {@code wss:} URLs, or {@code ws:} URLs on a loopback host
+     * such as that of a {@link LoopbackRelay}. An existing pairing keeps the relays it was made with.
      */
     public static RemoteServer start(Provider provider, String providerId, List<String> relays)
             throws RemoteException {

@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use jni::objects::{JClass, JObject, JString};
+use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jbyteArray, jlong, jobject, jstring, JNI_FALSE};
 use jni::JNIEnv;
 use pwc_provider::backend::{BackendEvent, WalletBackend};
 use pwc_provider::local::{self, EndpointError};
 use pwc_provider::memory::MemoryBackend;
-use pwc_provider::provider::{PairedClient, Provider, StateError};
+use pwc_provider::provider::{DelegatedPrincipal, PairedClient, Provider, StateError};
 use pwc_provider::remote::{self, Remote, RemoteError};
 use pwc_provider::types::{Id, Timestamp};
 use serde_json::Value;
@@ -157,7 +157,7 @@ fn paired_client<'l>(env: &mut JNIEnv<'l>, c: &PairedClient) -> Result<JObject<'
     new(
         env,
         "PairedClient",
-        &format!("({STRING}{STRING}{STRING}{INSTANT}{INSTANT}L{PKG}PeerInfo;L{PKG}RemotePeer;)V"),
+        &format!("({STRING}{STRING}{STRING}{INSTANT}{INSTANT}L{PKG}PeerInfo;L{PKG}RemotePeer;Z)V"),
         &[
             (&id).into(),
             (&name).into(),
@@ -166,6 +166,7 @@ fn paired_client<'l>(env: &mut JNIEnv<'l>, c: &PairedClient) -> Result<JObject<'
             (&last).into(),
             (&peer).into(),
             (&remote).into(),
+            JValue::Bool(c.delegator.into()),
         ],
     )
 }
@@ -281,6 +282,49 @@ pub extern "system" fn Java_org_bitcoinpurity_pwc_provider_Native_providerUnpair
         // SAFETY: the Java Provider keeps its handle alive during the call.
         unsafe { provider(p) }.unpair_client(&id);
         Ok(())
+    })
+}
+
+fn delegated_principal<'l>(env: &mut JNIEnv<'l>, d: &DelegatedPrincipal) -> Result<JObject<'l>> {
+    let id = string(env, d.client_id.as_str())?;
+    let origin = string(env, &d.origin)?;
+    new(
+        env,
+        "DelegatedPrincipal",
+        &format!("({STRING}{STRING}Z)V"),
+        &[(&id).into(), (&origin).into(), JValue::Bool(d.private.into())],
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_bitcoinpurity_pwc_provider_Native_providerDelegatedPrincipals<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    p: jlong,
+    client_id: JString<'l>,
+) -> jobject {
+    native(&mut env, std::ptr::null_mut(), |env| {
+        let id = get_string(env, &client_id)?;
+        let mut out = Vec::new();
+        // SAFETY: the Java Provider keeps its handle alive during the call.
+        for d in unsafe { provider(p) }.delegated_principals(&id) {
+            out.push(delegated_principal(env, &d)?);
+        }
+        Ok(list(env, out)?.into_raw())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_bitcoinpurity_pwc_provider_Native_providerRevokeDelegated<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    p: jlong,
+    client_id: JString<'l>,
+) -> jboolean {
+    native(&mut env, JNI_FALSE, |env| {
+        let id = get_string(env, &client_id)?;
+        // SAFETY: the Java Provider keeps its handle alive during the call.
+        Ok(unsafe { provider(p) }.revoke_delegated(&id).into())
     })
 }
 

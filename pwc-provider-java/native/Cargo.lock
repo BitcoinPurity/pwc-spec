@@ -965,6 +965,7 @@ version = "0.1.0"
 dependencies = [
  "bitcoin",
  "jni",
+ "pwc-loopback-relay",
  "pwc-provider",
  "serde",
  "serde_json",
