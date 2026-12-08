@@ -80,8 +80,8 @@ Requirements: `input/requirements.md`, "Web pages through a browser extension ov
 | [TASK-033](TASK-033.md) | Remove the LOCAL delegation stubs | M31 | — | Done |
 | [TASK-034](TASK-034.md) | Delegator pairing and delegated sessions | M31 | R-19 to R-25, R-27, R-30 to R-32; R-33 (Provider side) | Done |
 | [TASK-035](TASK-035.md) | Delegated principals in the host interface and the saved state | M31 | R-20 (after a restart), R-28, R-29 | Done |
-| [TASK-036](TASK-036.md) | Loopback relay crate | M32 | R-34 to R-38 | Planned |
-| [TASK-037](TASK-037.md) | Loopback relay in the demo binary, the tests and `remote_peer` | M32 | REMOTE §5.7 | Planned |
+| [TASK-036](TASK-036.md) | Loopback relay crate | M32 | R-34 to R-38 | Done |
+| [TASK-037](TASK-037.md) | Loopback relay in the demo binary, the tests and `remote_peer` | M32 | REMOTE §5.7 | Done |
 | [TASK-038](TASK-038.md) | Delegation and the loopback relay in the Java Provider SDK 0.4.0 | M33 | — | Planned |
 | [TASK-039](TASK-039.md) | JavaScript in the Client guide, and the conformance counts | M35 | — | Planned |
 

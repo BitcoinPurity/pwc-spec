@@ -52,6 +52,7 @@ Demo binary:
 - `--approve auto`: approves after `--approve-delay-ms` (default 300 ms) and prints a warning on standard error at startup. A permission request is granted as requested; without a requested network it is granted on `regtest`, and without requested wallets on every wallet of that network.
 - `--relay URL`, repeatable: also starts the REMOTE transport on these relays. A line on standard input that starts with `pwc-remote://` is then a pairing URI; every other line answers a prompt.
 - `--delegation`: sets `Config.delegation`, so that REMOTE Clients may pair as delegators ("Web pages through a browser extension", section 2.1).
+- `--loopback-relay`: runs the loopback relay on `127.0.0.1`, port 27180, or with `--loopback-relay-port N` on port N (0 for any free port), and adds its URL to the REMOTE relays, so that REMOTE starts without `--relay` too. A taken port is reported and the program stops ("Web pages through a browser extension", section 2.2).
 
 ### 2.5 State save and load
 
@@ -77,7 +78,7 @@ The Provider side of REMOTE v0.2.0: Clients on other devices, through Nostr rela
 - An event is signed once, when its message is handed to the connections, and has one id on all relays. An event that a connection sends more than 30 seconds later is not sent when another relay of the pairing has accepted it; otherwise it is signed again with the current time, because relays refuse old ephemeral events.
 - When a relay refuses an event with `OK` false and a reason that starts with `rate-limited`, its connection sends nothing for 30 seconds. It then sends the refused events again, the oldest first and one at a time, each after the relay answered the one before; the events that came in the meantime follow. An event refused a second time makes the connection wait 60 seconds, and an event refused a third time is given up. Other refusals are not repeated. A connection that is no longer used does not wait for a pause.
 - A relay that asks for NIP-42 authentication is answered with the pairing's transport key; the subscription and the events it refused are then sent again, once.
-- The process opens no TCP or UDP listener; it connects out to the relays.
+- The process opens no TCP or UDP listener; it connects out to the relays. The demo binary with `--loopback-relay` has one listener, the relay's, on `127.0.0.1`.
 
 ## 3. Capabilities
 
@@ -102,7 +103,7 @@ The `limits` values are in `docs/api-contract.md`.
 - There is no official runner for the Core C-xx tests; this project's integration tests cover them, which is not a claim of official conformance.
 - No Taproot or multisignature. Delegation exists over REMOTE only; LOCAL v0.2.0 has none. `psbt.combine` returns `PSBT_CONFLICT` for conflicting Taproot signature fields without verifying them.
 - REMOTE: an event that a relay refuses as rate-limited three times is given up, and so is one refused for another reason, or one whose connection was lost or closed before the relay took it; its message is lost, and the Client retries the request (REMOTE §8). While a relay limits a connection, that pairing's messages through it are late by 30 seconds or more. `remote.paired` refused as rate-limited makes the pairing fail, because the 10 seconds for it pass first. A message of many parts takes one answer of the relay per part longer. A Client with several relays can receive a message twice when all of them were late by more than 30 seconds, because the events signed again have other ids. Relays that limit writes to a few events per minute do not suit messages of many parts.
-- REMOTE: the Provider side only. A host cannot change the relays of an existing pairing (`remote.relaysChanged` is not sent). Pairings and delegated sessions that stay unused are not ended; `session.expired` is sent only to the delegated sessions of an origin the User revokes. `wake_url` and the rest of MOBILE are not implemented. There is no REMOTE conformance runner; this project's tests cover the Provider tests R-03, R-05 to R-12, R-14, R-15, R-18 to R-25, R-27 to R-32 and the Provider side of R-33, and the others are Client tests.
+- REMOTE: the Provider side only. A host cannot change the relays of an existing pairing (`remote.relaysChanged` is not sent). Pairings and delegated sessions that stay unused are not ended; `session.expired` is sent only to the delegated sessions of an origin the User revokes. `wake_url` and the rest of MOBILE are not implemented. There is no REMOTE conformance runner; this project's tests cover the Provider tests R-03, R-05 to R-12, R-14, R-15, R-18 to R-25, R-27 to R-32 and the Provider side of R-33, the tests of `pwc-loopback-relay/` cover R-34 to R-38, and the others are Client tests.
 
 ## 6. Java Provider SDK
 
@@ -245,7 +246,7 @@ Keeping a pairing:
 
 # Web pages through a browser extension
 
-Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestone 1 is implemented; the later milestones are planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
+Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestones 1 and 2 are implemented; the later milestones are planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
 
 ## 1. Deliverables
 
@@ -292,6 +293,6 @@ The delegation switch, the delegator flag of the pairing prompt, the origin and 
 ## 3. Tests and continuous integration
 
 - Milestone 1: tests R-19 to R-25, R-27 to R-32 and the Provider side of R-33, driven by the REMOTE Client of the Provider's tests, and a test for each rule of section 2.1.
-- Milestone 2: R-34 to R-38. The tests that used the plain test relay, and `remote_peer`, use the loopback relay.
+- Milestone 2: R-34 to R-38, and pairing and requests between `pwc-client` and `pwc-provider` through the relay. The tests that used the plain test relay, and `remote_peer`, use the loopback relay; a recording relay of the tests remains for those that look at what a relay accepted. A new CI job `loopback-relay`.
 - Milestone 4: the test kit's vectors, the official NIP-44 vectors, the Client tests R-01, R-02, R-04, R-13, R-16, R-17, R-26 and the Client side of R-33, and end-to-end tests through the loopback relay against the Rust demo binary. A new CI job `client-js`.
 - BROWSER tests B-01 to B-21 need a browser and an extension and are not run here.

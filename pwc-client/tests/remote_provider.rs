@@ -62,6 +62,10 @@ impl Wallet {
 }
 
 async fn start() -> Wallet {
+    start_on(Relay::start().await).await
+}
+
+async fn start_on(relay: Relay) -> Wallet {
     let backend = Arc::new(MemoryBackend::demo());
     let (provider, mut prompts) = Provider::new(backend.clone(), Config::default());
     let sas = Arc::new(Mutex::new(Vec::new()));
@@ -106,7 +110,7 @@ async fn start() -> Wallet {
         }
     });
     let mut wallet = Wallet {
-        relay: Relay::start().await,
+        relay,
         provider,
         backend,
         remote: None,
@@ -328,7 +332,7 @@ async fn r12_a_request_lost_while_the_wallet_is_closed_gives_one_operation() {
 
 #[tokio::test]
 async fn a_lost_relay_connection_is_made_again() {
-    let wallet = start().await;
+    let wallet = start_on(Relay::recording().await).await;
     let client = pair(&wallet, None).await;
     client.remote_ping().await.unwrap();
     wallet.relay.drop_connections();

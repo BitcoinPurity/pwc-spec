@@ -48,6 +48,33 @@ jobs:
       # The tests include tests/runner.rs, which runs pwc-testkit/local_runner.py with the runner's python3.
       - run: cargo test --locked
 
+  loopback-relay:
+    name: Loopback relay
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-loopback-relay
+    steps:
+      - uses: actions/checkout@v4
+      # A private CARGO_HOME, as in the provider job.
+      - run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt, clippy
+      # One step with the toolchain's own programs and a private CARGO_HOME, as in the client job. The tests pair
+      # pwc-client with pwc-provider through the relay.
+      - run: |
+          toolchain="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.97.0-$(uname -m)-unknown-linux-gnu/bin"
+          test -x "$toolchain/cargo"
+          export PATH="$toolchain:$PATH"
+          export CARGO_HOME="$(mktemp -d)"
+          trap 'rm -rf "$CARGO_HOME"' EXIT
+          echo "cargo: $(command -v cargo)"
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
   client:
     name: Rust Client
     runs-on: ubuntu-latest

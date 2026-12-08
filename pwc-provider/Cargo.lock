@@ -1117,6 +1117,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pwc-loopback-relay"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "pwc-provider"
 version = "0.1.0"
 dependencies = [
@@ -1130,6 +1140,7 @@ dependencies = [
  "nostr",
  "parking_lot",
  "percent-encoding",
+ "pwc-loopback-relay",
  "pwc-relay",
  "serde",
  "serde_json",

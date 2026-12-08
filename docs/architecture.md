@@ -131,6 +131,7 @@ Not included: live sessions, rate-limit counters and waiting tasks. All times ar
 | libc | `geteuid` |
 | nostr 0.45 | REMOTE: events, Schnorr signatures, NIP-44 version 2, NIP-42 authentication events. It brings secp256k1 0.30 next to the 0.29 of bitcoin |
 | tokio-tungstenite 0.30, futures-util | REMOTE: WebSocket connections to relays |
+| pwc-loopback-relay | The demo binary's loopback relay (`--loopback-relay`) |
 | rustls 0.23 (ring), webpki-roots | REMOTE: TLS to relays, with the Mozilla root certificates |
 | percent-encoding | REMOTE: the pairing URI |
 | jsonschema, tempfile (tests only) | Validating output against the strict schema; temporary endpoint directories |
@@ -370,7 +371,7 @@ Asynchronous methods are exported with UniFFI's Tokio support: the library runs 
 
 # Web pages through a browser extension
 
-Section 1 is implemented; the other sections are the planned design. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
+Sections 1 and 2 are implemented; the other sections are the planned design. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
 
 ```text
 web page ──BROWSER page interface──► extension (pwc-client-js, delegator pairing)
@@ -401,14 +402,15 @@ web page ──BROWSER page interface──► extension (pwc-client-js, delegat
 ```text
 pwc-loopback-relay/
 ├── Cargo.toml
-├── src/lib.rs      LoopbackRelay, Config: listener, handshake checks, connections, subscriptions, fan-out
-└── tests/relay.rs  limits, handshakes, no storage, pairing end to end with pwc-provider
+├── src/lib.rs      LoopbackRelay, LoopbackConfig: listener, handshake checks, connections, subscriptions, fan-out
+└── tests/relay.rs  limits, handshakes, no storage, pairing end to end between pwc-client and pwc-provider
 ```
 
 - `LoopbackRelay::start` binds `127.0.0.1:<port>` and spawns the accept task. Each connection is checked during the WebSocket handshake (`accept_hdr_async`): over the connection limit gives 503, an `Origin` that is `null` or an `http` or `https` origin gives 403.
-- One task per connection reads its messages; a bounded output channel and a writer task send to it. Subscriptions live in a map shared by the connections. An accepted `EVENT` is answered with `OK` and handed to every matching subscription at once, then dropped; a connection whose output channel is full does not get it. Nothing is written to disk.
+- One task per connection reads its messages and writes what its bounded output channel holds. Subscriptions live in a map shared by the connections. A semaphore of `max_connections` permits, taken during the handshake, bounds the connections. An accepted `EVENT` is answered with `OK` and handed to every matching subscription at once, then dropped; a connection whose output channel is full does not get it. Nothing is written to disk.
 - `close` and drop stop the accept task and close every connection.
-- Dependencies: tokio, tokio-tungstenite 0.30, futures-util, serde_json. The tests of `pwc-provider`, `pwc-client` and `pwc-client-ffi` take it as a development dependency, through `pwc-provider/tests/common/remote.rs`.
+- Dependencies: tokio, tokio-tungstenite 0.30 (server side, no TLS), futures-util, serde_json. Its tests take `pwc-client` and `pwc-provider` as development dependencies.
+- `pwc-provider` depends on it for the demo binary's `--loopback-relay`. `tests/common/remote.rs` serves it as `Relay::start()`, so the tests of `pwc-provider`, `pwc-client` and `pwc-client-ffi`, which include that file, take it too, the last two as a development dependency. `Relay::recording()`, the relay of the tests that keeps what it accepted, serves the tests that look at a relay's events or close its connections; the slow, refusing, rate-limiting and NIP-42 relays stay.
 
 ## 3. Java Provider SDK 0.4.0 (milestone 3)
 
