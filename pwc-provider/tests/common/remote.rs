@@ -1,4 +1,4 @@
-//! A Nostr relay and a REMOTE Client for the tests (PWC-TRANSPORT-REMOTE-001 v0.1.0). The example program
+//! A Nostr relay and a REMOTE Client for the tests (PWC-TRANSPORT-REMOTE-001 v0.2.0). The example program
 //! `remote_peer` uses them too.
 #![allow(dead_code)]
 
@@ -305,6 +305,10 @@ pub struct RemoteClient {
     next_id: u64,
     /// `pwc.event` notifications received while waiting for a response.
     pub events: Vec<Value>,
+    /// The parameters of `remote.delegatedEvent` notifications received while waiting for a response.
+    pub delegated_events: Vec<Value>,
+    /// Whether the pairing URI asks for delegator pairing (REMOTE §4.6).
+    pub delegator: bool,
     /// Whether the Client answers the NIP-42 challenge a relay sends when a connection opens.
     auth: bool,
 }
@@ -336,6 +340,8 @@ impl RemoteClient {
             last_parts: 0,
             next_id: 1,
             events: Vec::new(),
+            delegated_events: Vec::new(),
+            delegator: false,
             auth,
         };
         c.reconnect().await;
@@ -397,10 +403,11 @@ impl RemoteClient {
         };
         let relays: String = self.relays.iter().map(|r| format!("&relay={}", encode(r))).collect();
         format!(
-            "pwc-remote://{}?v=1&secret={}{relays}&name={}",
+            "pwc-remote://{}?v=1&secret={}{relays}&name={}{}",
             self.keys.public_key().to_hex(),
             hex(&self.secret),
-            encode(&self.name)
+            encode(&self.name),
+            if self.delegator { "&delegator=1" } else { "" }
         )
     }
 
@@ -562,12 +569,21 @@ impl RemoteClient {
         id
     }
 
-    /// Waits for the response with `id`, keeping event notifications in `events`.
+    /// Keeps an event notification in `events` or `delegated_events`; false for any other message.
+    fn keep_event(&mut self, v: &Value) -> bool {
+        match v["method"].as_str() {
+            Some("pwc.event") => self.events.push(v["params"].clone()),
+            Some("remote.delegatedEvent") => self.delegated_events.push(v["params"].clone()),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Waits for the response with `id`, keeping event notifications.
     pub async fn response(&mut self, id: &Value) -> Value {
         loop {
             let v = self.recv().await;
-            if v["method"] == "pwc.event" {
-                self.events.push(v["params"].clone());
+            if self.keep_event(&v) {
                 continue;
             }
             assert_eq!(&v["id"], id, "unexpected message {v}");
@@ -614,14 +630,66 @@ impl RemoteClient {
 
     /// The next event notification, from those already received or the next messages.
     pub async fn next_event(&mut self) -> Value {
-        if !self.events.is_empty() {
-            return self.events.remove(0);
-        }
-        loop {
+        while self.events.is_empty() {
             let v = self.recv().await;
-            if v["method"] == "pwc.event" {
-                return v["params"].clone();
+            self.keep_event(&v);
+        }
+        self.events.remove(0)
+    }
+
+    /// The parameters of the next `remote.delegatedEvent`, from those already received or the next messages.
+    pub async fn next_delegated_event(&mut self) -> Value {
+        while self.delegated_events.is_empty() {
+            let v = self.recv().await;
+            self.keep_event(&v);
+        }
+        self.delegated_events.remove(0)
+    }
+
+    /// `remote.openDelegate` for a web origin; returns the result.
+    pub async fn open_delegate(&mut self, origin: &str, private: bool) -> Value {
+        let principal = json!({"kind": "web_origin", "origin": origin, "private": private});
+        self.ok("remote.openDelegate", json!({ "principal": principal })).await
+    }
+
+    /// A Core request of a delegated principal through `remote.delegated`; its result is checked against the
+    /// Core schema.
+    pub async fn delegated(&mut self, delegate_id: &Value, method: &str, params: Value) -> Result<Value, Value> {
+        let outer = json!({"delegate_id": delegate_id, "method": method, "params": params});
+        let r = self.request("remote.delegated", outer).await?;
+        if super::schema::core_defines(&format!("{method}.result")) {
+            super::schema::core(&format!("{method}.result"), &r).unwrap();
+        }
+        Ok(r)
+    }
+
+    pub async fn delegated_ok(&mut self, delegate_id: &Value, method: &str, params: Value) -> Value {
+        match self.delegated(delegate_id, method, params).await {
+            Ok(r) => r,
+            Err(e) => panic!("{method} failed: {e}"),
+        }
+    }
+
+    pub async fn delegated_fails(&mut self, delegate_id: &Value, method: &str, params: Value) -> String {
+        match self.delegated(delegate_id, method, params).await {
+            Ok(r) => panic!("{method} unexpectedly succeeded: {r}"),
+            Err(e) => e["code"].as_str().unwrap().to_string(),
+        }
+    }
+
+    /// Polls `operation.get` of a delegated principal until the Operation is terminal.
+    pub async fn delegated_wait(&mut self, delegate_id: &Value, op_id: &str) -> Value {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let op = self
+                .delegated_ok(delegate_id, "operation.get", json!({"operation_id": op_id}))
+                .await;
+            let s = op["state"].as_str().unwrap();
+            if ["completed", "rejected", "expired", "canceled", "failed"].contains(&s) {
+                return op;
             }
+            assert!(tokio::time::Instant::now() < deadline, "Operation {op_id} still {s}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 
@@ -640,17 +708,12 @@ impl RemoteClient {
     }
 }
 
-/// Validates a whole message of the Provider. The relays of the tests are `ws:` URLs to the loopback
-/// address, which the schema does not allow, so they are checked as `wss:` URLs.
+/// Validates a whole message of the Provider.
 fn check_plaintext(v: &Value) {
-    let mut checked = v.clone();
-    if let Some(relays) = checked.pointer_mut("/params/relays").and_then(Value::as_array_mut) {
-        for r in relays {
-            *r = json!(r.as_str().unwrap().replacen("ws://", "wss://", 1));
-        }
-    }
-    super::schema::remote("Plaintext", &checked).unwrap();
-    if v["method"] == "pwc.event" {
-        super::schema::core("PwcEvent", &v["params"]).unwrap();
+    super::schema::remote("Plaintext", v).unwrap();
+    match v["method"].as_str() {
+        Some("pwc.event") => super::schema::core("PwcEvent", &v["params"]).unwrap(),
+        Some("remote.delegatedEvent") => super::schema::core("PwcEvent", &v["params"]["event"]).unwrap(),
+        _ => {}
     }
 }

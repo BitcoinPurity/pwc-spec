@@ -2,8 +2,8 @@
 ## Client Developer Guide
 
 **Specification:** PWC-CLIENT-GUIDE-001  
-**Version:** 0.1.0 (review draft)  
-**Date:** 2026-11-21  
+**Version:** 0.2.0 (review draft)  
+**Date:** 2026-12-08  
 **Language:** English  
 **License:** CC BY 4.0  
 **Status:** *Informative.* Requirements quoted with "MUST" restate the normative sections cited.
@@ -15,8 +15,9 @@
 | Your application | Wallet | Transport |
 |---|---|---|
 | Desktop application or command-line tool | Desktop wallet on the same computer | LOCAL |
-| Web page | Browser extension, or a desktop wallet with a browser bridge | BROWSER |
+| Web page | Browser extension that is a wallet, or that is paired with a desktop or phone wallet | BROWSER |
 | Web page or desktop application | Wallet on a phone or another computer | REMOTE |
+| Browser extension relaying web pages | Desktop or phone wallet | REMOTE, paired as a delegator (BROWSER §7) |
 | Mobile application | Wallet application on the same phone | MOBILE (messages over REMOTE) |
 
 All four carry the same Core methods, results and errors, so application logic above the transport is shared.
@@ -154,9 +155,15 @@ Branch on `code`, never on `message` (Core §10). Respect `retryable` when prese
 
 ## 12. References
 
-- PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001, -REMOTE-001 and -MOBILE-001 v0.1.0
-- PWC-UX-001 v0.1.0; PWC-CONFORMANCE-001 v0.1.0
+- PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001 and -REMOTE-001 v0.2.0; PWC-TRANSPORT-MOBILE-001 v0.1.0
+- PWC-UX-001 v0.1.1; PWC-CONFORMANCE-001 v0.2.0
+
+## Appendix A. Change history
+
+### A.1 Changes from v0.1.0
+
+- §1: a browser extension reaches desktop and phone wallets over REMOTE as a delegator.
 
 ---
 
-**End of PWC-CLIENT-GUIDE-001 v0.1.0.**
+**End of PWC-CLIENT-GUIDE-001 v0.2.0.**

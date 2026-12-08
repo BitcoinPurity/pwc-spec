@@ -153,7 +153,7 @@ class Provider:
             conn["stage"] = "helloed"
             return {"protocol": "pwc-local/1", "pwc_version": "0.2.1", "provider_id": PROVIDER_ID,
                     "provider": {"name": "Mock Wallet", "version": "0.1.0"}, "max_frame_bytes": MAX_FRAME,
-                    "server_nonce": conn["server_nonce"].hex(), "delegation": False}, False
+                    "server_nonce": conn["server_nonce"].hex()}, False
         if method == "local.hello":
             return pwc_error("INVALID_ARGUMENT", "local.hello already received"), False
         if stage == "helloed":
@@ -164,8 +164,6 @@ class Provider:
                 await asyncio.sleep(0.5)                                   # the User reads the prompt
                 if self.reject_pairing:
                     return pwc_error("USER_REJECTED", "Pairing refused"), False
-                if params.get("delegator"):
-                    return pwc_error("UNSUPPORTED_OPERATION", "Delegation not implemented"), False
                 client_id = "cl-" + secrets.token_hex(6)
                 secret = secrets.token_bytes(32)
                 self.clients[client_id] = secret

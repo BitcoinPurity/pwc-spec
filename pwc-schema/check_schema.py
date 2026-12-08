@@ -14,9 +14,9 @@ from referencing import Registry, Resource
 HERE = pathlib.Path(__file__).resolve().parent
 core = json.loads((HERE / "pwc-core-0.2.1.schema.json").read_text(encoding="utf-8"))
 strict = json.loads((HERE / "pwc-core-0.2.1.strict.schema.json").read_text(encoding="utf-8"))
-local = json.loads((HERE / "pwc-transport-local-0.1.0.schema.json").read_text(encoding="utf-8"))
-browser = json.loads((HERE / "pwc-transport-browser-0.1.0.schema.json").read_text(encoding="utf-8"))
-remote = json.loads((HERE / "pwc-transport-remote-0.1.0.schema.json").read_text(encoding="utf-8"))
+local = json.loads((HERE / "pwc-transport-local-0.2.0.schema.json").read_text(encoding="utf-8"))
+browser = json.loads((HERE / "pwc-transport-browser-0.2.0.schema.json").read_text(encoding="utf-8"))
+remote = json.loads((HERE / "pwc-transport-remote-0.2.0.schema.json").read_text(encoding="utf-8"))
 ALL = (core, strict, local, browser, remote)
 registry = Registry().with_resources([(s["$id"], Resource.from_contents(s)) for s in ALL])
 
@@ -109,14 +109,20 @@ expect(local, "Request", {"jsonrpc": "2.0", "id": None, "method": "wallet.list",
 expect(local, "Request", {"jsonrpc": "2.0", "id": 1, "method": "wallet.list"}, False, "LOCAL params required")
 expect(local, "local.pair.params", {"client_name": "X", "pairing_code": "12345"}, False, "LOCAL 5-digit code")
 
-# REMOTE §12.3 plaintexts and envelope cases
+# REMOTE §12.3 and §12.4 plaintexts and envelope cases
 remote_md = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
 sec12r = remote_md[remote_md.index("## 12."):remote_md.index("## 13.")]
 rblocks = [json.loads(b) for b in re.findall(r"```json\n(.*?)```", sec12r, re.S)]
-if len(rblocks) != 2:
-    failures.append(f"REMOTE §12: found {len(rblocks)} JSON blocks, expected 2")
+if len(rblocks) != 6:
+    failures.append(f"REMOTE §12: found {len(rblocks)} JSON blocks, expected 6")
 for i, b in enumerate(rblocks):
-    expect(remote, "Plaintext", b, True, f"REMOTE §12.3 block {i + 1}")
+    expect(remote, "Plaintext", b, True, f"REMOTE §12 block {i + 1}")
+open_req, open_res, delegated_req = rblocks[2:5]
+expect(remote, "remote.openDelegate.params", open_req["params"], True, "REMOTE §12.4 openDelegate params")
+expect(remote, "remote.openDelegate.result", open_res["result"], True, "REMOTE §12.4 openDelegate result")
+expect(remote, "remote.delegated.params", delegated_req["params"], True, "REMOTE §12.4 delegated params")
+expect(core, f"{delegated_req['params']['method']}.params", delegated_req["params"]["params"], True,
+       "REMOTE §12.4 inner Core params")
 event = {"id": "aa" * 32, "pubkey": "11" * 32, "created_at": 1763683200, "kind": 27180,
          "tags": [["p", "22" * 32]], "content": "AgAB", "sig": "bb" * 64}
 expect(remote, "NostrEvent", event, True, "REMOTE event")
@@ -132,7 +138,15 @@ paired = {"jsonrpc": "2.0", "method": "remote.paired", "params": {
 expect(remote, "Plaintext", paired, True, "REMOTE remote.paired")
 bad = json.loads(json.dumps(paired)); bad["params"]["relays"] = ["ws://relay.example.com"]
 expect(remote, "Plaintext", bad, False, "REMOTE non-wss relay")
+loopback = json.loads(json.dumps(paired))
+loopback["params"].update(relays=["ws://127.0.0.1:27180", "ws://localhost:27180", "ws://[::1]:27180"], delegator=True)
+expect(remote, "Plaintext", loopback, True, "REMOTE loopback relays and delegator")
 expect(remote, "remote.updateRelays.params", {"relays": []}, False, "REMOTE empty relays")
+expect(remote, "remote.openDelegate.params",
+       {"principal": {"kind": "web_origin", "origin": "file:///index.html", "private": False}}, False,
+       "REMOTE file: origin")
+expect(remote, "remote.delegated.params",
+       {"delegate_id": "dg-1", "method": "remote.unpair", "params": {}}, False, "REMOTE inner remote.* method")
 
 # BROWSER values
 info = {"uuid": "6f1c2a9e-4b7d-4c3a-9e2f-1a2b3c4d5e6f", "provider_id": "puritywallet", "name": "PurityWallet",
@@ -149,4 +163,4 @@ if failures:
     print("\n".join(failures))
     sys.exit(1)
 print(f"all checks passed: {len(blocks)} Core examples, {frames} LOCAL frames, {len(rblocks)} REMOTE examples, "
-      f"{len(cases) + 6} Core/LOCAL cases, 12 REMOTE/BROWSER cases")
+      f"{len(cases) + 6} Core/LOCAL cases, 15 REMOTE/BROWSER cases")

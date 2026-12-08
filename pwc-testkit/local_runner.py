@@ -1,6 +1,6 @@
 """PWC LOCAL conformance runner (PWC-CONFORMANCE-001 §5.2).
 
-Runs the automatable LOCAL tests of PWC-TRANSPORT-LOCAL-001 v0.1.0 §11 against a Provider endpoint and writes a
+Runs the automatable LOCAL tests of PWC-TRANSPORT-LOCAL-001 v0.2.0 §11 against a Provider endpoint and writes a
 JSON report in the format of PWC-CONFORMANCE-001 §6. Tests that need a person, another operating-system user or
 platform inspection are reported as "manual".
 
@@ -234,10 +234,8 @@ def main():
                      ("L-24", "Windows only"), ("L-25", "platform inspection"), ("L-26", "restart the Provider"),
                      ("L-27", "visual inspection of the prompt"), ("L-28", "inspect listening sockets")]:
         record(tid, "manual", why)
-    for tid in ("L-29", "L-30", "L-31", "L-32", "L-33", "L-34"):
-        record(tid, "manual", "delegation tests; run with a delegator credential")
 
-    report = {"suite": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §11", "runner": "local_runner.py 0.1.0",
+    report = {"suite": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §11", "runner": "local_runner.py 0.2.0",
               "target": path, "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "results": results}
     if args.report:
         with open(args.report, "w", encoding="utf-8") as out:

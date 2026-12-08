@@ -1,4 +1,7 @@
-//! PWC-TRANSPORT-REMOTE-001 v0.1.0, Provider side: Clients on other devices, reached through Nostr relays.
+//! PWC-TRANSPORT-REMOTE-001 v0.2.0, Provider side: Clients on other devices, reached through Nostr relays, and
+//! the delegated principals of delegator pairings.
+
+mod delegate;
 
 use pwc_relay::{self as relay, relay_list};
 pub use pwc_relay::{KIND, MAX_RELAYS};
@@ -27,8 +30,10 @@ use crate::types::{random_bytes, Base64, Hex, Id, Text};
 
 /// `max_message_bytes` of `remote.paired`.
 pub const MAX_MESSAGE_BYTES: usize = 1_048_576;
-/// The most requests of one pairing that may be unanswered.
+/// The most requests of one principal that may be unanswered: the pairing's own, or a delegated principal's.
 pub const MAX_OUTSTANDING: usize = 16;
+/// The most requests of one pairing that may be unanswered, its delegated principals included.
+pub const MAX_PAIRING_OUTSTANDING: usize = 64;
 
 const SPLIT_ABOVE: usize = 8192;
 const PART_BYTES: usize = 6000;
@@ -53,6 +58,8 @@ pub enum RemoteError {
     Expired,
     /// No relay of the Client took `remote.paired`.
     RelayUnavailable,
+    /// The Client asked for delegator pairing, which `Config::delegation` does not allow.
+    DelegationDisabled,
 }
 
 impl fmt::Display for RemoteError {
@@ -63,6 +70,7 @@ impl fmt::Display for RemoteError {
             Self::Refused => write!(f, "the pairing was refused"),
             Self::Expired => write!(f, "the pairing prompt was not answered in time"),
             Self::RelayUnavailable => write!(f, "no relay of the application could be reached"),
+            Self::DelegationDisabled => write!(f, "the application asked to act on behalf of websites, which is off"),
         }
     }
 }
@@ -82,6 +90,7 @@ struct PairingUri {
     secret: [u8; 16],
     relays: Vec<String>,
     name: Text,
+    delegator: bool,
 }
 
 fn parse_uri(uri: &str) -> Result<PairingUri, String> {
@@ -93,7 +102,7 @@ fn parse_uri(uri: &str) -> Result<PairingUri, String> {
         .ok()
         .filter(|k| key.len() == 64 && is_lower_hex(key) && k.xonly().is_ok())
         .ok_or("the key is not a public key in 64 lowercase hex characters")?;
-    let (mut version, mut secret, mut name, mut relays) = (None, None, None, Vec::new());
+    let (mut version, mut secret, mut name, mut relays, mut delegator) = (None, None, None, Vec::new(), None);
     for pair in query.split('&') {
         let (k, v) = pair.split_once('=').ok_or("a parameter has no value")?;
         let v = percent_encoding::percent_decode_str(v)
@@ -105,6 +114,7 @@ fn parse_uri(uri: &str) -> Result<PairingUri, String> {
             "secret" => secret = Some(v),
             "name" => name = Some(v),
             "relay" => relays.push(v),
+            "delegator" => delegator = Some(v),
             _ => {}
         }
     }
@@ -118,11 +128,15 @@ fn parse_uri(uri: &str) -> Result<PairingUri, String> {
     let name = name
         .and_then(|n| serde_json::from_value::<Text>(Value::String(n)).ok())
         .ok_or("name is not a display text")?;
+    if delegator.as_deref().is_some_and(|d| d != "1") {
+        return Err("delegator is not 1".into());
+    }
     Ok(PairingUri {
         client_key,
         secret,
         relays: relay_list(&relays)?,
         name,
+        delegator: delegator.is_some(),
     })
 }
 
@@ -384,9 +398,11 @@ struct Pairing {
     links: Links,
     seen: Seen,
     parts: Reassembly,
-    /// The JSON-RPC ids of the requests being handled.
-    outstanding: HashSet<String>,
+    /// The JSON-RPC ids of the requests being handled, with the `delegate_id` of a delegated principal's.
+    outstanding: HashMap<String, Option<Id>>,
     requests: JoinSet<(Value, Result<Value, PwcError>)>,
+    /// Set for a delegator pairing (REMOTE §4.6).
+    delegates: Option<delegate::Delegates>,
 }
 
 impl Pairing {
@@ -465,7 +481,7 @@ impl Pairing {
             Parsed::Request { id, method, params } => (id, method, params),
         };
         let key = id.to_string();
-        if self.outstanding.contains(&key) {
+        if self.outstanding.contains_key(&key) {
             self.reply(rpc_error(&id, -32600, "Invalid Request"));
             return true;
         }
@@ -492,23 +508,61 @@ impl Pairing {
                 }
                 Err(e) => self.reply(response(&id, Err(e))),
             },
-            _ if self.outstanding.len() >= MAX_OUTSTANDING => {
-                let e = err(ErrorCode::RateLimited, "Too many unanswered requests");
-                self.reply(response(&id, Err(e)));
+            "remote.openDelegate" | "remote.delegated" | "remote.closeDelegate" => {
+                let delegates = match &mut self.delegates {
+                    Some(d) if provider.config().delegation => d,
+                    _ => {
+                        let e = err(
+                            ErrorCode::UnsupportedOperation,
+                            "This pairing has no delegated principals",
+                        );
+                        self.reply(response(&id, Err(e)));
+                        return true;
+                    }
+                };
+                match method.as_str() {
+                    "remote.openDelegate" => {
+                        let outcome = delegates.open(&self.session.session_id, request);
+                        self.reply(response(&id, outcome));
+                    }
+                    "remote.closeDelegate" => {
+                        let outcome = delegates.close(request);
+                        self.reply(response(&id, outcome));
+                    }
+                    _ => match delegates.request(request) {
+                        Ok((delegate_id, session_id, method, params)) => {
+                            self.spawn(id, Some(delegate_id), session_id, method, params)
+                        }
+                        Err(e) => self.reply(response(&id, Err(e))),
+                    },
+                }
             }
             _ => {
-                self.outstanding.insert(key);
                 let session_id = self.session.session_id.clone();
-                // On the blocking pool: the request may wait for the backend lock or a backend call.
-                self.requests.spawn(async move {
-                    let outcome = tokio::task::spawn_blocking(move || provider.handle(&session_id, &method, request))
-                        .await
-                        .unwrap_or_else(|_| Err(err(ErrorCode::InternalError, "The request failed")));
-                    (id, outcome)
-                });
+                self.spawn(id, None, session_id, method, request);
             }
         }
         true
+    }
+
+    /// Handles a Core request in a session of this pairing, unless the principal or the pairing has too many
+    /// unanswered requests.
+    fn spawn(&mut self, id: Value, principal: Option<Id>, session_id: Id, method: String, params: Value) {
+        let of_principal = self.outstanding.values().filter(|p| **p == principal).count();
+        if of_principal >= MAX_OUTSTANDING || self.outstanding.len() >= MAX_PAIRING_OUTSTANDING {
+            let e = err(ErrorCode::RateLimited, "Too many unanswered requests");
+            self.reply(response(&id, Err(e)));
+            return;
+        }
+        self.outstanding.insert(id.to_string(), principal);
+        let provider = self.session.provider.clone();
+        // On the blocking pool: the request may wait for the backend lock or a backend call.
+        self.requests.spawn(async move {
+            let outcome = tokio::task::spawn_blocking(move || provider.handle(&session_id, &method, params))
+                .await
+                .unwrap_or_else(|_| Err(err(ErrorCode::InternalError, "The request failed")));
+            (id, outcome)
+        });
     }
 }
 
@@ -565,8 +619,11 @@ impl Remote {
             links,
             seen: Seen::default(),
             parts: Reassembly::new(MAX_MESSAGE_BYTES),
-            outstanding: HashSet::new(),
+            outstanding: HashMap::new(),
             requests: JoinSet::new(),
+            delegates: client
+                .delegator
+                .then(|| delegate::Delegates::new(self.provider.clone())),
         };
         self.pairings.lock().spawn(pairing.run(events, out_rx));
     }
@@ -582,24 +639,31 @@ impl Remote {
             relays: uri.relays.clone(),
             sas: sas(uri.client_key.as_bytes(), keys.public_key().as_bytes(), &uri.secret),
             client_key: client_key.clone(),
+            delegator: uri.delegator,
         };
         let secret = Hex(uri.secret.to_vec());
         let buffer = self.provider.config().event_buffer;
-        if let Err(e) = self.provider.remote_pairing_prompt(request).await {
-            if e.code == ErrorCode::OperationExpired {
-                return Err(RemoteError::Expired);
+        let refused = if uri.delegator && !self.provider.config().delegation {
+            Some(RemoteError::DelegationDisabled)
+        } else {
+            match self.provider.remote_pairing_prompt(request).await {
+                Ok(()) => None,
+                Err(e) if e.code == ErrorCode::OperationExpired => return Err(RemoteError::Expired),
+                Err(_) => Some(RemoteError::Refused),
             }
+        };
+        if let Some(refused) = refused {
             let (links, _) = Links::new(keys, uri.client_key, Vec::new(), uri.relays, buffer);
             links.send(
                 &notification("remote.pairingRejected", json!({ "secret": secret })),
                 None,
             );
             tokio::spawn(links.close());
-            return Err(RemoteError::Refused);
+            return Err(refused);
         }
         let (client_id, session_id) = (Id::random("cl"), Id::random("ss"));
         let config = self.provider.config();
-        let paired = json!({
+        let mut paired = json!({
             "secret": secret,
             "client_id": client_id,
             "session_id": session_id,
@@ -609,6 +673,9 @@ impl Remote {
             "relays": self.relays,
             "max_message_bytes": MAX_MESSAGE_BYTES,
         });
+        if uri.delegator {
+            paired["delegator"] = json!(true);
+        }
         let transport_key = keys.secret_key().to_secret_bytes();
         let links = Links::new(keys, uri.client_key, self.relays.clone(), uri.relays.clone(), buffer);
         let accepted = Arc::new(Notify::new());
@@ -630,7 +697,9 @@ impl Remote {
             session_id: session_id.clone(),
             relays: self.relays.clone(),
         };
-        let client = self.provider.register_remote_client(client_id, uri.name, peer, record);
+        let client = self
+            .provider
+            .register_remote_client(client_id, uri.name, peer, record, uri.delegator);
         self.serve(&client, session_id, links);
         Ok(client)
     }

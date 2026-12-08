@@ -1,8 +1,8 @@
 //! Demo PWC Provider backed by the in-memory wallet, on the LOCAL transport and, with `--relay`, on REMOTE.
 //!
-//! Usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...; `--dir` is for
-//! macOS and Linux. With `--relay`, a line on standard input that starts with `pwc-remote://` is the pairing URI
-//! of a Client on another device.
+//! Usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]... [--delegation];
+//! `--dir` is for macOS and Linux. With `--relay`, a line on standard input that starts with `pwc-remote://` is
+//! the pairing URI of a Client on another device. `--delegation` lets REMOTE Clients pair as delegators.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,10 +23,13 @@ struct Args {
     auto: bool,
     delay: Duration,
     relays: Vec<String>,
+    delegation: bool,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...");
+    eprintln!(
+        "usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]... [--delegation]"
+    );
     std::process::exit(2)
 }
 
@@ -36,9 +39,14 @@ fn args() -> Args {
         auto: false,
         delay: Duration::from_millis(300),
         relays: Vec::new(),
+        delegation: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        if flag == "--delegation" {
+            a.delegation = true;
+            continue;
+        }
         let value = it.next().unwrap_or_else(|| usage());
         match flag.as_str() {
             "--dir" => a.dir = Some(PathBuf::from(value)),
@@ -166,7 +174,11 @@ async fn terminated() {
 async fn main() {
     let a = args();
     let backend = Arc::new(MemoryBackend::demo());
-    let (provider, prompts) = Provider::new(backend.clone(), Config::default());
+    let config = Config {
+        delegation: a.delegation,
+        ..Config::default()
+    };
+    let (provider, prompts) = Provider::new(backend.clone(), config);
     let endpoint = bind(a.dir).unwrap_or_else(|e| {
         eprintln!("pwc-provider: {e}");
         std::process::exit(1)

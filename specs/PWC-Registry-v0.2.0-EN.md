@@ -2,14 +2,14 @@
 ## Registry of Names and Identifiers
 
 **Specification:** PWC-REGISTRY-001  
-**Version:** 0.1.0 (review draft)  
-**Date:** 2026-11-21  
+**Version:** 0.2.0 (review draft)  
+**Date:** 2026-12-08  
 **Language:** English  
 **License:** CC BY 4.0  
-**Covers:** PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001 v0.1.0; PWC-TRANSPORT-BROWSER-001 v0.1.0; PWC-TRANSPORT-REMOTE-001 v0.1.0; PWC-TRANSPORT-MOBILE-001 v0.1.0  
+**Covers:** PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001 v0.2.0; PWC-TRANSPORT-BROWSER-001 v0.2.0; PWC-TRANSPORT-REMOTE-001 v0.2.0; PWC-TRANSPORT-MOBILE-001 v0.1.0  
 **Status:** Proposed; maintained under PWC-GOVERNANCE-001
 
-> **Scope rule:** This registry lists every name and identifier that the PWC specifications define, so that implementations and extensions do not collide. It defines no behavior: each entry points to the section that does. A machine-readable copy is published alongside as `pwc-registry-0.1.0.json`; the two are generated from the same source.
+> **Scope rule:** This registry lists every name and identifier that the PWC specifications define, so that implementations and extensions do not collide. It defines no behavior: each entry points to the section that does. A machine-readable copy is published alongside as `pwc-registry-0.2.0.json`; the two are generated from the same source.
 
 ## 1. How names are allocated
 
@@ -50,16 +50,16 @@
 | `message.verify` | none | — | — | — | PWC-CORE-001 v0.2.1 §8.4 |
 | `operation.get` | none | — | — | `pwc-core-read-v1` | PWC-CORE-001 v0.2.1 §8.5 |
 | `operation.cancel` | none | — | Yes | `pwc-core-read-v1` | PWC-CORE-001 v0.2.1 §8.5 |
-| `local.hello` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.2 |
-| `local.pair` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.3 |
-| `local.authenticate` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.4 |
-| `local.unpair` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.7 |
-| `local.openDelegate` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8 |
-| `local.delegated` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8 |
-| `local.closeDelegate` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8 |
-| `remote.ping` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.1.0 §6 |
-| `remote.updateRelays` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.1.0 §6 |
-| `remote.unpair` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.1.0 §6 |
+| `local.hello` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.2 |
+| `local.pair` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.3 |
+| `local.authenticate` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.4 |
+| `local.unpair` | none | — | — | — | PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.7 |
+| `remote.ping` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.1 |
+| `remote.updateRelays` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.1 |
+| `remote.unpair` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.1 |
+| `remote.openDelegate` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2 |
+| `remote.delegated` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2 |
+| `remote.closeDelegate` | none | — | — | — | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2 |
 
 The `local.*` methods exist only on LOCAL connections and the `remote.*` methods only on REMOTE pairings; they are never listed in `Capabilities.methods`.
 
@@ -67,11 +67,11 @@ The `local.*` methods exist only on LOCAL connections and the `remote.*` methods
 
 | Notification | Direction | Defined in |
 |---|---|---|
-| `pwc.event` | Provider to Client | PWC-TRANSPORT-LOCAL-001 v0.1.0 §8; PWC-TRANSPORT-REMOTE-001 v0.1.0 §5.3 |
-| `local.delegatedEvent` | Provider to delegator | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8 |
-| `remote.paired` | Provider to Client | PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.3 |
-| `remote.pairingRejected` | Provider to Client | PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.2 |
-| `remote.relaysChanged` | Provider to Client | PWC-TRANSPORT-REMOTE-001 v0.1.0 §5.2 |
+| `pwc.event` | Provider to Client | PWC-TRANSPORT-LOCAL-001 v0.2.0 §8; PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.3 |
+| `remote.paired` | Provider to Client | PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.3 |
+| `remote.pairingRejected` | Provider to Client | PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.2 |
+| `remote.relaysChanged` | Provider to Client | PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.2 |
+| `remote.delegatedEvent` | Provider to delegator | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2 |
 
 ## 4. Scopes
 
@@ -165,9 +165,9 @@ Every code is a `PwcError.code` (Core §10). `PROVIDER_UNAVAILABLE` is generated
 
 | Protocol identifier | Defined in | Use |
 |---|---|---|
-| `pwc-local/1` | PWC-TRANSPORT-LOCAL-001 v0.1.0 | Value of `local.hello` `protocols` and `protocol` |
-| `pwc-browser/1` | PWC-TRANSPORT-BROWSER-001 v0.1.0 | Value of `PwcProviderInfo.protocol` |
-| `pwc-remote/1` | PWC-TRANSPORT-REMOTE-001 v0.1.0; used unchanged by PWC-TRANSPORT-MOBILE-001 v0.1.0 | Version `v=1` of the `pwc-remote:` pairing URI |
+| `pwc-local/1` | PWC-TRANSPORT-LOCAL-001 v0.2.0 | Value of `local.hello` `protocols` and `protocol` |
+| `pwc-browser/1` | PWC-TRANSPORT-BROWSER-001 v0.2.0 | Value of `PwcProviderInfo.protocol` |
+| `pwc-remote/1` | PWC-TRANSPORT-REMOTE-001 v0.2.0; used unchanged by PWC-TRANSPORT-MOBILE-001 v0.1.0 | Version `v=1` of the `pwc-remote:` pairing URI |
 
 ## 9. Networks, script types and message formats
 
@@ -185,17 +185,20 @@ Message formats (Core §3.2, §8.4): `bip322-simple`, `bip322-full`, `legacy`.
 
 | Identifier | Use | Defined in |
 |---|---|---|
-| JSON-RPC error code `1000` | Carries every `PwcError` in `error.data` | PWC-TRANSPORT-LOCAL-001 v0.1.0 §4.3 |
-| JSON-RPC error codes `-32700`, `-32600` | Parse error; invalid request | PWC-TRANSPORT-LOCAL-001 v0.1.0 §4.3 |
-| Endpoint directory `pwc` | Unix socket directory name under the platform base path | PWC-TRANSPORT-LOCAL-001 v0.1.0 §3.2 |
-| Pipe prefix `pwc-<sid>-` | Windows named pipe prefix | PWC-TRANSPORT-LOCAL-001 v0.1.0 §3.3 |
-| HMAC labels `PWC-LOCAL-1 client`, `PWC-LOCAL-1 provider` | Authentication proofs | PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.4 |
-| DOM events `pwc:requestProvider`, `pwc:announceProvider` | Provider discovery | PWC-TRANSPORT-BROWSER-001 v0.1.0 §4.1 |
-| Event type `pwcevent` | Core events on the page interface | PWC-TRANSPORT-BROWSER-001 v0.1.0 §4.3 |
-| Error name `PwcError` | `name` of a rejected request's `Error` | PWC-TRANSPORT-BROWSER-001 v0.1.0 §4.2 |
-| URI scheme `pwc-remote` | Pairing URI | PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.1 |
-| Nostr event kind `27180` | PWC messages (ephemeral; registration pending) | PWC-TRANSPORT-REMOTE-001 v0.1.0 §5.1 |
-| Hash label `PWC-REMOTE-1 sas` | Short authentication string | PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.4 |
+| JSON-RPC error code `1000` | Carries every `PwcError` in `error.data` | PWC-TRANSPORT-LOCAL-001 v0.2.0 §4.3 |
+| JSON-RPC error codes `-32700`, `-32600` | Parse error; invalid request | PWC-TRANSPORT-LOCAL-001 v0.2.0 §4.3 |
+| Endpoint directory `pwc` | Unix socket directory name under the platform base path | PWC-TRANSPORT-LOCAL-001 v0.2.0 §3.2 |
+| Pipe prefix `pwc-<sid>-` | Windows named pipe prefix | PWC-TRANSPORT-LOCAL-001 v0.2.0 §3.3 |
+| HMAC labels `PWC-LOCAL-1 client`, `PWC-LOCAL-1 provider` | Authentication proofs | PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.4 |
+| DOM events `pwc:requestProvider`, `pwc:announceProvider` | Provider discovery | PWC-TRANSPORT-BROWSER-001 v0.2.0 §4.1 |
+| Event type `pwcevent` | Core events on the page interface | PWC-TRANSPORT-BROWSER-001 v0.2.0 §4.3 |
+| Error name `PwcError` | `name` of a rejected request's `Error` | PWC-TRANSPORT-BROWSER-001 v0.2.0 §4.2 |
+| URI scheme `pwc-remote` | Pairing URI | PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.1 |
+| URI parameter `delegator` | Asks for delegator pairing | PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.6 |
+| Nostr event kind `27180` | PWC messages (ephemeral; registration pending) | PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.1 |
+| Hash label `PWC-REMOTE-1 sas` | Short authentication string | PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.4 |
+| Address `ws://127.0.0.1:27180` | Default address of a loopback relay | PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.7 |
+| Principal kind `web_origin` | `DelegatePrincipal.kind` of a website | PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2 |
 | Link parameter `pwc_session` | Session reference in wake and return links | PWC-TRANSPORT-MOBILE-001 v0.1.0 §3 |
 
 ## 11. Provider identifiers
@@ -207,12 +210,20 @@ Message formats (Core §3.2, §8.4): `bip322-simple`, `bip322-full`, `legacy`.
 ## 12. References
 
 - PWC-CORE-001 v0.2.1
-- PWC-TRANSPORT-LOCAL-001 v0.1.0
-- PWC-TRANSPORT-BROWSER-001 v0.1.0
-- PWC-TRANSPORT-REMOTE-001 v0.1.0
+- PWC-TRANSPORT-LOCAL-001 v0.2.0
+- PWC-TRANSPORT-BROWSER-001 v0.2.0
+- PWC-TRANSPORT-REMOTE-001 v0.2.0
 - PWC-TRANSPORT-MOBILE-001 v0.1.0
 - PWC-GOVERNANCE-001 v0.1.0
 
+## Appendix A. Change history
+
+### A.1 Changes from v0.1.0
+
+- Delegated principals moved from LOCAL to REMOTE: added the methods `remote.openDelegate`, `remote.delegated` and `remote.closeDelegate`, the notification `remote.delegatedEvent`, the URI parameter `delegator` and the principal kind `web_origin`; removed the three `local.*` delegation methods and their notification.
+- Added the default address of a loopback relay.
+- The `remote.*` methods point to REMOTE §6.1; LOCAL, BROWSER and REMOTE are covered in v0.2.0.
+
 ---
 
-**End of PWC-REGISTRY-001 v0.1.0.**
+**End of PWC-REGISTRY-001 v0.2.0.**

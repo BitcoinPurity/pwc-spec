@@ -365,3 +365,156 @@ Adds the Client side of the REMOTE transport v0.1.0 (`specs/PWC-Transport-Remote
 - Against the Rust Provider served by `pwc_provider::remote::start` through the relay of the tests: pair and compare the SAS with the wallet's prompt; keep the pairing and restore it after a restart; obtain a grant, read the account, create, sign, finalize and broadcast a transaction, and receive events; `wait_operation` ends on the Operation's event; retry a lost request with the same key (R-12); continue after a relay connection is lost; a pairing the User refuses; unpair, after which the wallet no longer knows the Client.
 - The Python program of `pwc-client-ffi/` pairs over REMOTE, compares the SAS with the wallet's prompt, keeps the pairing, restores it, obtains a grant, reads the balance, changes relays and unpairs; cancelling `wait` ends an invitation.
 - The LOCAL tests of both crates pass unchanged.
+
+# Web pages through a browser extension over REMOTE
+
+Lets a web page use a wallet through a browser extension: web page → (BROWSER page interface, unchanged) → extension → (REMOTE) → a desktop or phone wallet. The extension pairs once with each wallet as a *delegator* and forwards the requests of each website as a delegated principal, reporting the origin that the browser determined. It uses REMOTE only, for desktop and phone wallets alike; there is no native messaging host. This section supplies every part except the extension itself. Where it and the sections above differ, this section applies.
+
+## 1. Goal
+
+- **Specifications.** REMOTE defines delegated principals and loopback relays; BROWSER's bridge mode becomes "the extension is a REMOTE delegator Client"; the rest of the family follows.
+- **Milestone 1, `pwc-provider`.** The Provider side of REMOTE delegation, switched on by a configuration item, with its delegated principals in the saved state.
+- **Milestone 2, loopback relay.** A new crate with a relay that a desktop Provider runs on the loopback interface, used by the demo binary and by the tests.
+- **Milestone 3, Java Provider SDK.** Milestones 1 and 2 from Java.
+- **Milestone 4, `pwc-client-js`.** A REMOTE Client in TypeScript, including every delegator operation, that runs in a web page, in a Manifest V3 service worker and in Node.js.
+- **Milestone 5, documents.** The Client guide shows JavaScript over REMOTE, run by a test; PWC-CONFORMANCE-001 lists the new files and the numbers of automated and manual tests.
+
+## 2. Decisions
+
+### 2.1 Specifications
+
+| Item | Decision |
+|---|---|
+| Versions (PWC-GOVERNANCE-001 §4.2) | REMOTE 0.2.0: compatible additions (MINOR). LOCAL 0.2.0 and BROWSER 0.2.0: incompatible changes, which before 1.0 take the next MINOR version, as Core 0.1.0 to 0.2.0 did. REGISTRY 0.2.0 and CONFORMANCE 0.2.0: names and a class are removed. Informative documents: OVERVIEW, SECURITY and CLIENT-GUIDE 0.2.0 (new content), UX 0.1.1 (references only). Core, MOBILE and GOVERNANCE do not change |
+| Files | Documents and their companion schemas and registry are renamed to the new versions (PWC-GOVERNANCE-001 §9). The versions hold until milestone 5; a later milestone that changes a document adds to the same change-history entry |
+| Change history | Each changed document gets a change-history appendix with its entry for the new version |
+| REMOTE structure | New subsections only, so that every existing section number stays: §4.6 delegator pairing, §5.7 loopback relays, §6.2 delegated principals (§6's table and text become §6.1). New tests R-19 to R-38 |
+| Delegator pairing | URI parameter `delegator=1`. The Provider's prompt states that the application will act on behalf of websites, that the wallet will trust the website identities it reports, and that each website still needs its own permission; the SAS is compared as for any pairing. `remote.paired` carries `delegator: true` only for an accepted delegator pairing. A Provider that does not offer it refuses the pairing or pairs an ordinary Client; a Client that asked and does not get `delegator: true` does not forward any request and sends `remote.unpair` |
+| Delegated principals | `remote.openDelegate`, `remote.delegated`, `remote.closeDelegate` and the notification `remote.delegatedEvent`, with the semantics of LOCAL v0.1.0 §5.8: the pair (delegator `client_id`, origin) maps to a stable delegated `client_id`; a `private` principal is deleted with its grants when its session ends; the origin is an `https` origin or an `http` origin on a loopback host; the inner method cannot be a transport method; the Provider may limit delegated sessions; prompts show the origin as the requester and the delegator as the path; the wallet lists the origins of each delegator and revokes them one by one; unpairing a delegator deletes all of its delegated principals |
+| Additions to those semantics | An unknown or ended `delegate_id` gives `UNAUTHENTICATED`. The Provider ends the open delegated sessions of an origin the User revokes, and sends `session.expired` before ending a delegated session for any reason other than `remote.closeDelegate`. It SHOULD also rate-limit prompts across all delegated principals of one pairing, because one website can use many origins |
+| Relay URLs | Everywhere a relay URL appears: a `wss:` URL, or a `ws:` URL whose host is `localhost`, an address in `127.0.0.0/8` or `[::1]`. Implementations MUST accept these `ws:` URLs and MUST refuse every other `ws:` URL |
+| Loopback relay | A relay that a Provider MAY run for Clients on the same computer. It listens on loopback addresses only; accepts only events of kind 27180 and never stores them; refuses subscriptions that do not name kind 27180 and a `#p` key; bounds connections, subscriptions per connection and message size; refuses a WebSocket handshake whose `Origin` is `null` or an `http` or `https` origin, so that web pages cannot use it. Default address `ws://127.0.0.1:27180`, changeable on both sides (§3, P-1) |
+| BROWSER bridge mode | The extension is a REMOTE Client paired as a delegator. Pairing starts only in the extension's interface, which shows the URI as a QR code and as a copyable `pwc-remote:` link, then the SAS. The transport key and pairing state are kept where only the extension's own pages and service worker can read them, never in storage the browser synchronizes, and deleted on unpairing. `PROVIDER_UNAVAILABLE` when no relay of the wallet can be reached or the wallet does not answer within 30 seconds (REMOTE §8). One announcement per paired wallet (§3, P-2). The native messaging host, BROWSER §7.1 and §7.3 and test B-16 are removed |
+| LOCAL | §5.8, `delegation` in `local.hello`, `delegator` in `local.pair` and tests L-29 to L-34 are removed (§3, P-3) |
+| Test numbers | Removed tests (B-16, L-29 to L-34) keep their numbers unused |
+| Conformance classes | New P-REMOTE-DELEGATION, C-REMOTE-DELEGATION and P-LOOPBACK-RELAY; X-BRIDGE is a REMOTE delegator Client; P-LOCAL-DELEGATION is removed; R-33 (relay URLs) joins P-REMOTE and C-REMOTE |
+| Core §15 | Still describes delegation in LOCAL and a LOCAL bridge. Recorded as a finding of PWC-SECURITY-001 for the next Core revision, so that Core and every Provider's `pwc_version` stay unchanged |
+
+### 2.2 Milestone 1: delegation in `pwc-provider`
+
+| Item | Decision |
+|---|---|
+| Switch | `Config.delegation`, default `false`. Off: a URI with `delegator=1` is refused before any prompt, `remote.pairingRejected` is sent once and `Remote::pair` fails with `RemoteError::DelegationDisabled`; `remote.openDelegate` gives `UNSUPPORTED_OPERATION` on every pairing. A delegator pairing made while it was on keeps its delegated principals while it is off. The demo binary's `--delegation` sets it |
+| Delegated session | One per `remote.openDelegate`, with its own `session_id`, until `remote.closeDelegate`, the revocation of its origin, the end of the pairing or the end of the transport. Not saved |
+| Limits | At most 64 open delegated sessions per pairing; one more gets `RATE_LIMITED`. Unanswered requests: at most 16 per principal (the pairing's own and each delegated session) and 64 per pairing; one more gets `RATE_LIMITED` |
+| Prompt rate | `prompt_limit` applies to each delegated principal, and once more to all delegated principals of one pairing together |
+| Prompts | `RemotePairingRequest.delegator`. `Requester.delegation`: the origin, `private`, and the delegator's `client_id` and claimed name |
+| Host interface | `PairedClient.delegator`; `Provider::delegated_principals(client_id)` lists a delegator's principals as `DelegatedPrincipal` (delegated `client_id`, origin, `private`), private ones included; `Provider::revoke_delegated(client_id)` deletes one, with its grants, and ends its sessions; `unpair_client` of a delegator deletes them all |
+| State | The snapshot holds the non-private delegated principals as Clients with their delegator and origin, and their grants, Operations, idempotency records and reservations as for any Client. Private principals and open delegated sessions are not saved. The version stays 1, and older snapshots load |
+| Tests | The REMOTE Client of `tests/common/remote.rs` learns the delegator operations and drives every test |
+
+### 2.3 Milestone 2: loopback relay
+
+| Item | Decision |
+|---|---|
+| Crate | `pwc-loopback-relay/`, a library: the relay server. `pwc-relay/` stays the relay client of both Rust libraries |
+| Interface | `LoopbackRelay::start(config)` binds and serves in the background; `url()`; dropping it, or `close()`, stops it and closes its connections. `config`: port (default 27180; 0 for any free port), limits |
+| Listener | `127.0.0.1` only |
+| Protocol | NIP-01 messages `EVENT`, `REQ` and `CLOSE` from clients; `EVENT`, `OK`, `EOSE`, `CLOSED` and `NOTICE` to clients. No NIP-42, no NIP-11. Events are checked for their NIP-01 shape and kind 27180; ids and signatures are checked by the recipients (REMOTE §5.4) |
+| Limits | 128 connections, 8 subscriptions per connection, 262144 bytes per relay message, the largest that `pwc-relay` accepts. A connection over the limit is refused at the handshake with HTTP 503; a message over the size limit closes its connection |
+| Origin | A handshake whose `Origin` is `null`, or whose scheme is `http` or `https`, gets HTTP 403. No `Origin`, or the origin of a browser extension, is accepted |
+| Dependencies | tokio, tokio-tungstenite 0.30 (already in the tree, server side, no TLS), serde_json |
+| Demo binary | `--loopback-relay` starts the relay on port 27180, `--loopback-relay-port N` on another, and adds its URL to the REMOTE relays; REMOTE then starts without `--relay` too |
+| Listeners | The process opens a TCP listener only when the loopback relay is started, and then only that one. LOCAL never listens on TCP (L-28) |
+| Tests | The plain relay of `pwc-provider/tests/common/remote.rs`, which the tests of `pwc-client` and `pwc-client-ffi` include, and the relay of `remote_peer` become the loopback relay. The relays that misbehave on purpose (slow, refusing, rate-limiting, requiring NIP-42) stay in the tests |
+
+### 2.4 Milestone 3: Java Provider SDK 0.4.0
+
+| Item | Decision |
+|---|---|
+| Interface | `Config.Builder.delegation(boolean)`; `RemotePairingPrompt.isDelegator()`; `Requester.delegation()`, a nullable `Delegation(String origin, boolean isPrivate, String viaClientId, String viaName)`; `PairedClient.isDelegator()`; `Provider.delegatedPrincipals(String clientId)`, a list of `DelegatedPrincipal`, and `Provider.revokeDelegated(String clientId)`; `LoopbackRelay.start(int port)`, `url()` and `close()`; `RemoteException` reason `DELEGATION_DISABLED` |
+| Demo program | `--delegation`, `--loopback-relay` and `--loopback-relay-port`, as the Rust demo binary |
+| Tests | `remote_peer` gains `--delegator`: it pairs as a delegator, opens a delegated session, has a permission request prompted with its origin, and closes it. The Java tests also start and stop a loopback relay and pair through it |
+| Release | Version 0.4.0, published on a tag `pwc-provider-java-v0.4.0`. PurityWallet is not changed |
+
+### 2.5 Milestone 4: `pwc-client-js`
+
+| Item | Decision |
+|---|---|
+| Location and form | `pwc-client-js/`: TypeScript, ES modules, an npm package marked `private`, not published |
+| Runtimes | Web pages, Manifest V3 service workers and Node.js 22 or later. The library uses only `WebSocket`, `crypto.getRandomValues`, `TextEncoder`, `TextDecoder` and timers from the global scope. Its sources compile with the TypeScript libraries `ES2022` and `WebWorker`, without `DOM` and without Node.js types |
+| State | Kept only through a storage interface the caller supplies: `get(key)`, `set(key, value)` and `delete(key)`, asynchronous, with string values. The library keeps there each open invitation, each pairing (transport key, pinned Provider key, the fields of `remote.paired`, relays), the event ids of the last 600 seconds and the open delegated sessions. A change is saved before it takes effect outside: before the URI is returned, before a confirmation resolves, before a `delegate_id` is returned. The library writes nowhere else and never logs a key, the `secret` or a decrypted message |
+| Restart | Any time the process may be ended. `resume(storage)` gives back the open invitations and the pairings, which reconnect to their relays; a request that was outstanding is retried by the caller with the same `idempotency_key` (REMOTE §8) |
+| Interface | Invitation: start with a name, relays and `delegator`, the URI, wait for the answer, the SAS, confirm. Pairing: `request`, the Core methods by name, `ping`, `updateRelays`, `unpair`, events; for a delegator pairing `openDelegate`, `delegated`, `closeDelegate` and delegated events. Several pairings in one storage, each under its own key |
+| Protocol | As `pwc-client`: one WebSocket per pairing and relay, reconnection after 1 second doubling to 60, NIP-42, one event at a time, the pauses after a rate-limit refusal; parts of at most 6000 bytes above 8192; 16777216 bytes at most after reassembly; replay checks of REMOTE §5.5; 30 seconds per request, then `PROVIDER_UNAVAILABLE` with `retryable` true, generated by the library |
+| Cryptography | §3, P-4 |
+| Tooling | `typescript` is the only development dependency; tests use `node:test` |
+| Tests | The `misc.json` vectors of `pwc-testkit` (SAS, splitting); the official NIP-44 version 2 vectors, kept in the package with their source and SHA-256; the Client tests R-01, R-02, R-04, R-13, R-16, R-17, R-26 and the Client side of R-33 against a scripted Provider; end to end through the loopback relay against the Rust demo binary started with `--approve auto --delegation --loopback-relay-port`: pairing with the SAS of its prompt, Core methods, events, unpairing, delegated sessions with the origin in the prompt, and a restart from storage |
+| CI | A `client-js` job: Node.js 22, `npm ci`, type check, tests; it builds the Rust demo binary for the end-to-end tests |
+
+### 2.6 Milestone 5: documents
+
+| Item | Decision |
+|---|---|
+| Client guide | A section on JavaScript over REMOTE. Its example is a file of `pwc-client-js/` that a test runs against the Rust Provider; the guide quotes it |
+| Conformance | §3 lists the new files, §4 how to run them, and the numbers of automated and manual tests are updated |
+
+## 3. Decisions taken
+
+The Specification Owner adopted every proposal below on 2026-12-08; `specs/` follows them.
+
+| ID | Question | Decision | Reason | Alternative not taken |
+|---|---|---|---|---|
+| P-1 | How the extension learns the address of a wallet's loopback relay | A default address `ws://127.0.0.1:27180` in PWC-REGISTRY-001, changeable in the wallet and in the extension. A Provider whose port is taken MAY use the relay already listening there | Pairing needs no extra step in the usual case; the extension subscribes there before showing the URI. 27180 is the REMOTE event kind, easy to recognize. A relay that another program or user runs on the port can only delay messages and see what any relay sees (REMOTE §10) | The User types the address into the extension; or the extension tries a list of ports |
+| P-2 | Several paired wallets in BROWSER | One `pwc:announceProvider` per paired wallet, each with its own `uuid` and `PwcProvider`; requests on it go to that wallet only | It is the discovery pattern BROWSER already has (§4.1): the page lets the User choose, and no extra extension dialog is needed per website | One announcement, and the extension asks the User which wallet each origin uses. Pages then cannot learn how many wallets are paired, or their names |
+| P-3 | LOCAL §5.8 and L-29 to L-34 | Remove them (LOCAL 0.2.0). Then, before milestone 1, also remove the stubs: in `pwc-provider` the answers to the three `local.*` delegation methods, `delegation` in `local.hello` and the handling of `delegator`; in `pwc-testkit` those of the mock Provider, the minimal Client and the runner; and `HelloInfo.delegation` of `pwc-client` and its Python binding, which would otherwise wait for a member the Provider no longer sends | With bridges on REMOTE nothing uses it, and nothing implements it | Keep §5.8 as an optional, unimplemented part of LOCAL, and change only BROWSER |
+| P-4 | Cryptography of `pwc-client-js` | `@noble/curves` (secp256k1, BIP-340), `@noble/hashes` (SHA-256, HMAC, HKDF) and `@noble/ciphers` (ChaCha20): three audited packages without dependencies. NIP-44 version 2 is put together from them as NIP-44 specifies, and checked against the full official vector set | Fewest dependencies | `nostr-tools`, which implements NIP-44 and events itself, at the cost of about seven packages |
+| P-5 | Additions to the brief | The loopback relay also refuses `Origin: null`; it refuses subscriptions without kind 27180 and a `#p` key; prompts are rate-limited across one delegator's principals; an unknown `delegate_id` gives `UNAUTHENTICATED`, and `session.expired` precedes the end of a delegated session; the loopback `ws:` URLs are a MUST, not a MAY | `null` is the origin of sandboxed frames and `file:` pages; without a `#p` key any local process could watch all traffic; one website can use many origins; an extension has to know when to open a session again; extensions and wallets of different vendors must agree on the URLs | — |
+
+## 4. Out of scope
+
+- The browser extension itself: page interface, content scripts, service worker, extension interface.
+- BROWSER tests that need a real browser and extension (B-01 to B-21).
+- Changes to PurityWallet, including registering a handler for `pwc-remote:` links.
+- Phones: Android and iOS builds of the Provider, and the MOBILE transport.
+- Delegation in the Rust `pwc-client` and in `pwc-client-ffi` (Python).
+- Running a public relay.
+- Publishing `pwc-client-js` to a package registry.
+- A REMOTE conformance runner in `pwc-testkit/`.
+
+## 5. Acceptance
+
+### 5.1 Specifications
+
+- `input/requirements.md`, `docs/requirements/product-spec.md`, `docs/architecture.md`, `docs/api-contract.md` and `docs/tasks/` agree with each other.
+- `check_schema.py`, `run_vectors.py` and `check_family.py` pass; the examples of REMOTE §12 validate against the new schema.
+- Every existing job of CI passes.
+- The Specification Owner has decided P-1 to P-5.
+
+### 5.2 Milestone 1
+
+- `cargo test` in `pwc-provider/` covers R-19 to R-25, R-27 to R-32 and the Provider side of R-33 through the REMOTE Client of the tests, and: delegation switched off, the limits on sessions and requests, the prompt rate across one delegator, a restart from a saved state with a non-private principal and its grant, private principals not saved, and an older snapshot that loads.
+- Every message the Provider sends validates against `pwc-schema/pwc-transport-remote-0.2.0.schema.json`.
+- The checks of §9.4 of the first section still pass, except the one on TCP listeners, which §5.3 below replaces.
+
+### 5.3 Milestone 2
+
+- `cargo test` in `pwc-loopback-relay/` covers R-34 to R-38: pairing and a request end to end through it, each limit, handshakes with and without a web origin, and no stored events.
+- The demo binary with `--loopback-relay` pairs and answers through the relay; without it the process has no TCP or UDP listener, and with it only the relay's, on `127.0.0.1`.
+- The tests of `pwc-provider`, `pwc-client` and `pwc-client-ffi`, and `remote_peer`, use the loopback relay wherever they used the plain test relay, and pass.
+
+### 5.4 Milestone 3
+
+- `./gradlew build` in `pwc-provider-java/` passes on the four platforms; its tests cover every new method and the delegator pairing with `remote_peer --delegator`, through a loopback relay started from Java.
+- The jar is published on the tag `pwc-provider-java-v0.4.0`.
+
+### 5.5 Milestone 4
+
+- In `pwc-client-js/`, `npm ci`, the type check and `npm test` pass, in the `client-js` job of CI too.
+- The tests listed in §2.5 pass, including the end-to-end tests with delegation against the Rust demo binary.
+- The library's sources compile without the `DOM` library and without Node.js types.
+
+### 5.6 Milestone 5
+
+- The JavaScript example of the Client guide is the file a test runs, and that test passes.
+- PWC-CONFORMANCE-001 §3 and §4 match the repository, and `check_family.py` passes.

@@ -51,17 +51,18 @@ Demo binary:
 - `--approve ask` (default): prints the prompt on the terminal and reads y/n.
 - `--approve auto`: approves after `--approve-delay-ms` (default 300 ms) and prints a warning on standard error at startup. A permission request is granted as requested; without a requested network it is granted on `regtest`, and without requested wallets on every wallet of that network.
 - `--relay URL`, repeatable: also starts the REMOTE transport on these relays. A line on standard input that starts with `pwc-remote://` is then a pairing URI; every other line answers a prompt.
+- `--delegation`: sets `Config.delegation`, so that REMOTE Clients may pair as delegators ("Web pages through a browser extension", section 2.1).
 
 ### 2.5 State save and load
 
-- `Provider::save_state()` exports a JSON snapshot: paired Clients (including `client_secret`, and for a REMOTE pairing its transport private key, the Client's key and relays, the Provider's relays and the `session_id`), grants, Operations, idempotency records, reservations and the cursor key. The version is 1; a snapshot made before REMOTE existed loads.
+- `Provider::save_state()` exports a JSON snapshot: paired Clients (including `client_secret`, and for a REMOTE pairing its transport private key, the Client's key and relays, the Provider's relays and the `session_id`), grants, Operations, idempotency records, reservations and the cursor key. A delegated principal that is not private is kept as a Client with its delegator and origin; private ones are left out. The version is 1; a snapshot made before REMOTE or delegation existed loads.
 - `Provider::with_state(...)` restores one, and fails on an unknown version or corrupt content.
 - The snapshot contains secrets. The host chooses where to store it and protects it at least as well as its wallet files (LOCAL §7).
 - On load, Operations still waiting for approval become `failed` with `INTERNAL_ERROR` and `retryable: true`; records past their retention are dropped.
 
 ### 2.6 REMOTE transport
 
-The Provider side of REMOTE v0.1.0: Clients on other devices, through Nostr relays.
+The Provider side of REMOTE v0.2.0: Clients on other devices, through Nostr relays. Delegator pairings and their delegated sessions are described in "Web pages through a browser extension", section 2.1.
 
 - The host starts it with the Provider's relays and calls `pair` with the `pwc-remote:` URI the User scanned or opened. LOCAL and REMOTE can serve one Provider at the same time.
 - Relays are `wss:` URLs; `ws:` is accepted to a loopback host only, for tests and local development. A list has at most 8 relays. A URI of another version, with a malformed key or secret, or without a usable relay is refused before any prompt.
@@ -69,7 +70,7 @@ The Provider side of REMOTE v0.1.0: Clients on other devices, through Nostr rela
 - Events are of kind 27180, signed, encrypted with NIP-44 version 2, and carry one `p` tag. An event is dropped without an answer if it is not from the paired Client's key, has other tags, fails verification or decryption, is more than 300 seconds from the Provider's clock, or has an id seen in the last 600 seconds (REMOTE §5.4, §5.5).
 - A message above 8192 bytes is sent in parts of at most 6000 bytes. Incoming parts are put together in any order, dropped when a message is not complete after 120 seconds, and refused when a message would exceed `max_message_bytes`, 1048576; the parts held for one pairing never exceed that together.
 - `remote.ping`, `remote.updateRelays` and `remote.unpair` are implemented. `remote.unpair` and the host's `unpair_client` delete the pairing and revoke the Client's grants.
-- One session per pairing, with the `session_id` of `remote.paired`; it is open while the transport runs, also across restarts with a saved state. Requests of one pairing run concurrently, at most 16 at a time; one more gets `RATE_LIMITED`.
+- One session per pairing, with the `session_id` of `remote.paired`; it is open while the transport runs, also across restarts with a saved state. Requests of one pairing run concurrently, at most 16 at a time in its own session and in each delegated session, and 64 for the pairing together; one more gets `RATE_LIMITED`.
 - A Client holding `events:read` receives `pwc.event`. An event that does not fit a pairing's output buffer is dropped, and the pairing stays.
 - Each pairing has its own connection to each of its relays, so that a relay cannot link two pairings through one subscription. A lost connection is made again after 1 second, doubling to at most 60; a connection silent for 90 seconds is replaced. A connection that is no longer used, after `remote.unpair`, a refusal or a change of relays, waits up to 2 seconds for the relay's `OK` to what it sent before it closes, because a relay may drop what arrived just before the close. A pairing keeps listening on the Provider relays it announced, also after a restart with other relays.
 - A connection sends one event at a time: the next goes out after the relay answered the one before with `OK`, or after 2 seconds without an answer. A relay that limits writes then refuses one event and not several.
@@ -99,9 +100,9 @@ The `limits` values are in `docs/api-contract.md`.
 - Keeping state across restarts depends on the host calling the save and load functions. The demo binary must be paired again after a restart.
 - `mainnet` and `signet` are in-memory simulations too.
 - There is no official runner for the Core C-xx tests; this project's integration tests cover them, which is not a claim of official conformance.
-- No Taproot, multisignature or delegation. `psbt.combine` returns `PSBT_CONFLICT` for conflicting Taproot signature fields without verifying them.
+- No Taproot or multisignature. Delegation exists over REMOTE only; LOCAL v0.2.0 has none. `psbt.combine` returns `PSBT_CONFLICT` for conflicting Taproot signature fields without verifying them.
 - REMOTE: an event that a relay refuses as rate-limited three times is given up, and so is one refused for another reason, or one whose connection was lost or closed before the relay took it; its message is lost, and the Client retries the request (REMOTE §8). While a relay limits a connection, that pairing's messages through it are late by 30 seconds or more. `remote.paired` refused as rate-limited makes the pairing fail, because the 10 seconds for it pass first. A message of many parts takes one answer of the relay per part longer. A Client with several relays can receive a message twice when all of them were late by more than 30 seconds, because the events signed again have other ids. Relays that limit writes to a few events per minute do not suit messages of many parts.
-- REMOTE: the Provider side only. A host cannot change the relays of an existing pairing (`remote.relaysChanged` is not sent). Pairings that stay unused are not ended, and `session.expired` is not sent. `wake_url` and the rest of MOBILE are not implemented. There is no REMOTE conformance runner; this project's tests cover the Provider tests R-03, R-05 to R-12, R-14, R-15 and R-18, and the others are Client tests.
+- REMOTE: the Provider side only. A host cannot change the relays of an existing pairing (`remote.relaysChanged` is not sent). Pairings and delegated sessions that stay unused are not ended; `session.expired` is sent only to the delegated sessions of an origin the User revokes. `wake_url` and the rest of MOBILE are not implemented. There is no REMOTE conformance runner; this project's tests cover the Provider tests R-03, R-05 to R-12, R-14, R-15, R-18 to R-25, R-27 to R-32 and the Provider side of R-33, and the others are Client tests.
 
 ## 6. Java Provider SDK
 
@@ -152,7 +153,7 @@ Kept consistent with `input/requirements.md` §5 to §9. Version 0.3.0. The Java
 
 - `endpoint_directory()` gives the endpoint directory of LOCAL §3.2; `discover(dir)` lists the `*.sock` files in it as endpoints.
 - Before connecting, the endpoint directory must belong to the current user and grant nothing to group or others; otherwise the library does not connect.
-- `Connection::open` connects and sends `local.hello`. The Provider's name, version, `max_frame_bytes` and `delegation` are available from the connection.
+- `Connection::open` connects and sends `local.hello`. The Provider's name, version and `max_frame_bytes` are available from the connection. A `delegation` member sent by a Provider of LOCAL v0.1.0 is ignored.
 
 ### 2.2 Pairing and authentication
 
@@ -241,3 +242,56 @@ Keeping a pairing:
 
 - No wheel: the application ships the generated module and the shared library itself.
 - macOS and Linux only.
+
+# Web pages through a browser extension
+
+Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestone 1 is implemented; the later milestones are planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
+
+## 1. Deliverables
+
+| Deliverable | Milestone | Description |
+|---|---|---|
+| Delegation in `pwc_provider` | 1 | The Provider side of delegated principals over REMOTE (PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.6, §6.2), switched on by `Config.delegation` |
+| Library `pwc_loopback_relay` | 2 | `pwc-loopback-relay/`: a relay that a desktop Provider runs on `127.0.0.1` for Clients on the same computer (REMOTE §5.7) |
+| Demo binary option `--delegation` | 1 | Sets `Config.delegation` |
+| Demo binary options | 2 | `--loopback-relay` and `--loopback-relay-port N` |
+| Java Provider SDK 0.4.0 | 3 | Milestones 1 and 2 from Java |
+| Package `pwc-client-js` | 4 | `pwc-client-js/`: a REMOTE Client in TypeScript, delegator operations included, for web pages, Manifest V3 service workers and Node.js 22 or later. Marked `private`, not published |
+
+## 2. Features
+
+### 2.1 Delegation in the Provider
+
+- Off by default. Off, a pairing URI with `delegator=1` is refused before any prompt, and `remote.openDelegate` gives `UNSUPPORTED_OPERATION`.
+- The delegator's pairing prompt shows, next to the SAS, that the application will act on behalf of websites, that the wallet will trust the website identities it reports, and that each website still needs its own permission.
+- `remote.openDelegate` opens a delegated session for an origin. The pair (delegator, origin) keeps one delegated `client_id`, with its own grants; a `private` principal is deleted with its grants when its session ends. `remote.delegated` carries one Core request of a delegated session; `remote.delegatedEvent` carries its events; `remote.closeDelegate` ends it.
+- Prompts of a delegated request show the origin as the requester and the delegator as the path the request came through.
+- Limits: 64 open delegated sessions per pairing; 16 unanswered requests per principal and 64 per pairing. `prompt_limit` applies to each delegated principal, and once more to all of one delegator's principals together.
+- The host lists a delegator's origins and revokes them one by one; revoking ends the origin's open sessions after `session.expired`. Unpairing a delegator deletes all of its principals.
+- The saved state keeps the non-private delegated principals and their grants. Open delegated sessions and private principals are not saved.
+
+### 2.2 Loopback relay
+
+- Listens on `127.0.0.1`, port 27180 by default; the host may choose another, or 0 for any free port.
+- Forwards events of kind 27180 to the subscriptions open at that moment and stores nothing. A subscription must name kind 27180 and at least one `#p` key.
+- At most 128 connections, 8 subscriptions per connection and 262144 bytes per message.
+- Refuses with HTTP 403 a WebSocket handshake whose `Origin` is `null` or an `http` or `https` origin, so that web pages cannot use it; native applications and browser extensions are accepted.
+- The process opens a TCP listener only when the relay is started.
+
+### 2.3 Java Provider SDK 0.4.0
+
+The delegation switch, the delegator flag of the pairing prompt, the origin and path in prompts, listing and revoking delegated origins, and starting and stopping the loopback relay. The demo program takes the new options of the Rust demo binary.
+
+### 2.4 `pwc-client-js`
+
+- Invitation, SAS and confirmation; Core requests; events; `remote.ping`, `remote.updateRelays` and `remote.unpair`; and for a delegator pairing `openDelegate`, `delegated`, `closeDelegate` and delegated events.
+- Protocol behavior as `pwc-client` (section 2.5 of "PWC Client (Rust)"): signatures, NIP-44 version 2, parts, replay checks, reconnection, NIP-42, one event at a time, pauses after rate-limit refusals, 30 seconds per request.
+- Uses no DOM and no Node.js interface. All state goes through a storage interface the caller supplies, saved before it takes effect outside; `resume(storage)` continues after the process was ended.
+- Never logs a key, the `secret` or a decrypted message.
+
+## 3. Tests and continuous integration
+
+- Milestone 1: tests R-19 to R-25, R-27 to R-32 and the Provider side of R-33, driven by the REMOTE Client of the Provider's tests, and a test for each rule of section 2.1.
+- Milestone 2: R-34 to R-38. The tests that used the plain test relay, and `remote_peer`, use the loopback relay.
+- Milestone 4: the test kit's vectors, the official NIP-44 vectors, the Client tests R-01, R-02, R-04, R-13, R-16, R-17, R-26 and the Client side of R-33, and end-to-end tests through the loopback relay against the Rust demo binary. A new CI job `client-js`.
+- BROWSER tests B-01 to B-21 need a browser and an extension and are not run here.

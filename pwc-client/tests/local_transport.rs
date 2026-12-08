@@ -74,7 +74,6 @@ async fn hello_then_pair() {
     assert_eq!(hello.provider_id, PROVIDER_ID);
     assert_eq!(hello.provider.name, "Fake Wallet");
     assert_eq!(hello.max_frame_bytes, 1_048_576);
-    assert!(!hello.delegation);
 
     let params = PairParams {
         client_name: "Test App".into(),

@@ -3,9 +3,9 @@
 Output, written next to this script:
   pwc-core-0.2.1.schema.json          permissive: unknown members allowed (Core §3.1)
   pwc-core-0.2.1.strict.schema.json   strict: no unknown members (conformance testing, e.g. C-28)
-  pwc-transport-local-0.1.0.schema.json
-  pwc-transport-browser-0.1.0.schema.json
-  pwc-transport-remote-0.1.0.schema.json
+  pwc-transport-local-0.2.0.schema.json
+  pwc-transport-browser-0.2.0.schema.json
+  pwc-transport-remote-0.2.0.schema.json
 """
 import copy
 import json
@@ -14,9 +14,9 @@ import pathlib
 HERE = pathlib.Path(__file__).resolve().parent
 CORE_ID = "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json"
 CORE_STRICT_ID = "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.strict.schema.json"
-LOCAL_ID = "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.1.0.schema.json"
-BROWSER_ID = "https://purity-wallet-connect.invalid/schema/pwc-transport-browser-0.1.0.schema.json"
-REMOTE_ID = "https://purity-wallet-connect.invalid/schema/pwc-transport-remote-0.1.0.schema.json"
+LOCAL_ID = "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.2.0.schema.json"
+BROWSER_ID = "https://purity-wallet-connect.invalid/schema/pwc-transport-browser-0.2.0.schema.json"
+REMOTE_ID = "https://purity-wallet-connect.invalid/schema/pwc-transport-remote-0.2.0.schema.json"
 
 MAX_SATS_16 = r"1[0-9]{15}|20[0-9]{14}|2100000000000000"
 SAFE_INT = 9007199254740991
@@ -423,16 +423,7 @@ def local_schema():
         "EventNotification": obj({"jsonrpc": {"const": "2.0"}, "method": {"const": "pwc.event"},
                                   "params": core("PwcEvent")}, ["jsonrpc", "method", "params"],
                                  additionalProperties=False),
-        "DelegatedEventNotification": obj({"jsonrpc": {"const": "2.0"}, "method": {"const": "local.delegatedEvent"},
-                                           "params": obj({"delegate_id": core("Id"), "event": core("PwcEvent")},
-                                                         ["delegate_id", "event"])},
-                                          ["jsonrpc", "method", "params"], additionalProperties=False),
-        "DelegatePrincipal": obj({"kind": {"const": "web_origin"},
-                                  "origin": {"type": "string",
-                                             "pattern": r"^(https://[^/?#\s]+|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?)$"},
-                                  "private": {"type": "boolean"}}, ["kind", "origin", "private"]),
-        "ProviderFrame": {"oneOf": [ref("SuccessResponse"), ref("ErrorResponse"), ref("EventNotification"),
-                                    ref("DelegatedEventNotification")]},
+        "ProviderFrame": {"oneOf": [ref("SuccessResponse"), ref("ErrorResponse"), ref("EventNotification")]},
     }
     mtable = {
         "local.hello": (obj({"protocols": arr({"type": "string", "minLength": 1}, minItems=1)}, ["protocols"]),
@@ -440,13 +431,11 @@ def local_schema():
                              "provider_id": {"type": "string", "pattern": r"^[a-z0-9-]{1,32}$"},
                              "provider": obj({"name": core("Text"), "version": core("Text")}, ["name", "version"]),
                              "max_frame_bytes": {"type": "integer", "minimum": 1048576, "maximum": SAFE_INT},
-                             "server_nonce": ref("Hex32"), "delegation": {"type": "boolean"}},
-                            ["protocol", "pwc_version", "provider_id", "provider", "max_frame_bytes", "server_nonce",
-                             "delegation"]),
+                             "server_nonce": ref("Hex32")},
+                            ["protocol", "pwc_version", "provider_id", "provider", "max_frame_bytes", "server_nonce"]),
                         None),
         "local.pair": (obj({"client_name": core("Text"), "client_description": core("Text"),
-                            "pairing_code": {"type": "string", "pattern": r"^[0-9]{6}$"},
-                            "delegator": {"type": "boolean"}},
+                            "pairing_code": {"type": "string", "pattern": r"^[0-9]{6}$"}},
                            ["client_name", "pairing_code"]),
                        obj({"client_id": core("Id"), "client_secret": ref("Hex32"), "session_id": core("Id")},
                            ["client_id", "client_secret", "session_id"]), None),
@@ -455,22 +444,13 @@ def local_schema():
                                obj({"session_id": core("Id"), "server_proof": ref("Hex32")},
                                    ["session_id", "server_proof"]), None),
         "local.unpair": (obj({}, []), obj({"unpaired": {"const": True}}, ["unpaired"]), None),
-        "local.openDelegate": (obj({"principal": ref("DelegatePrincipal")}, ["principal"]),
-                               obj({"delegate_id": core("Id"), "client_id": core("Id"), "session_id": core("Id")},
-                                   ["delegate_id", "client_id", "session_id"]), None),
-        "local.delegated": (obj({"delegate_id": core("Id"),
-                                 "method": {"allOf": [core("MethodName"), {"not": {"pattern": "^local\\."}}]},
-                                 "params": {"type": "object"}}, ["delegate_id", "method", "params"]),
-                            {"type": "object"}, None),
-        "local.closeDelegate": (obj({"delegate_id": core("Id")}, ["delegate_id"]),
-                                obj({"closed": {"const": True}}, ["closed"]), None),
     }
     index = add_methods(defs, mtable)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": LOCAL_ID,
-        "title": "PWC Transport Profile LOCAL v0.1.0",
-        "description": ("Frames and local.* methods of PWC-TRANSPORT-LOCAL-001 v0.1.0. Core types are referenced "
+        "title": "PWC Transport Profile LOCAL v0.2.0",
+        "description": ("Frames and local.* methods of PWC-TRANSPORT-LOCAL-001 v0.2.0. Core types are referenced "
                         "from the Core schema, which must be registered with the validator."),
         "x-pwc-methods": index,
         "$defs": defs,
@@ -497,8 +477,8 @@ def browser_schema():
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": BROWSER_ID,
-        "title": "PWC Transport Profile BROWSER v0.1.0",
-        "description": ("JSON-representable values of PWC-TRANSPORT-BROWSER-001 v0.1.0: the announced provider info, "
+        "title": "PWC Transport Profile BROWSER v0.2.0",
+        "description": ("JSON-representable values of PWC-TRANSPORT-BROWSER-001 v0.2.0: the announced provider info, "
                         "the request arguments and the members of a rejection error. The provider object itself is a "
                         "JavaScript object and is not described here."),
         "$defs": defs,
@@ -509,11 +489,12 @@ def remote_schema():
     core = lambda name: {"$ref": f"{CORE_ID}#/$defs/{name}"}
     local = lambda name: {"$ref": f"{LOCAL_ID}#/$defs/{name}"}
     hexn = lambda n: {"type": "string", "pattern": rf"^[0-9a-f]{{{2 * n}}}$"}
-    wss = {"type": "string", "pattern": r"^wss://[^\s]+$"}
-    relays = arr(wss, minItems=1, uniqueItems=True)
+    relay_url = {"type": "string",
+                 "pattern": r"^(wss://[^\s]+|ws://(localhost|127(\.[0-9]{1,3}){3}|\[::1\])(:[0-9]{1,5})?(/[^\s]*)?)$"}
+    relays = arr(ref("RelayUrl"), minItems=1, uniqueItems=True)
     defs = {
         "PublicKey": hexn(32),
-        "WssUrl": wss,
+        "RelayUrl": relay_url,
         "NostrEvent": obj({
             "id": hexn(32), "pubkey": hexn(32), "created_at": core("NonNegativeInteger"),
             "kind": {"const": 27180},
@@ -535,8 +516,13 @@ def remote_schema():
             "relays": relays,
             "max_message_bytes": {"type": "integer", "minimum": 1048576, "maximum": SAFE_INT},
             "wake_url": {"type": "string", "minLength": 1},
+            "delegator": {"const": True},
         }, ["secret", "client_id", "session_id", "pwc_version", "provider_id", "provider", "relays",
             "max_message_bytes"]),
+        "DelegatePrincipal": obj({"kind": {"const": "web_origin"},
+                                  "origin": {"type": "string",
+                                             "pattern": r"^(https://[^/?#\s]+|http://(localhost|127(\.[0-9]{1,3}){3}|\[::1\])(:[0-9]{1,5})?)$"},
+                                  "private": {"type": "boolean"}}, ["kind", "origin", "private"]),
         "Notification": {"oneOf": [
             local("EventNotification"),
             obj({"jsonrpc": {"const": "2.0"}, "method": {"const": "remote.paired"},
@@ -547,6 +533,9 @@ def remote_schema():
             obj({"jsonrpc": {"const": "2.0"}, "method": {"const": "remote.relaysChanged"},
                  "params": obj({"relays": relays}, ["relays"])}, ["jsonrpc", "method", "params"],
                 additionalProperties=False),
+            obj({"jsonrpc": {"const": "2.0"}, "method": {"const": "remote.delegatedEvent"},
+                 "params": obj({"delegate_id": core("Id"), "event": core("PwcEvent")}, ["delegate_id", "event"])},
+                ["jsonrpc", "method", "params"], additionalProperties=False),
         ]},
         "Plaintext": {"oneOf": [local("Request"), local("SuccessResponse"), local("ErrorResponse"),
                                 ref("Notification"), ref("RemotePart")]},
@@ -555,14 +544,24 @@ def remote_schema():
         "remote.ping": (obj({}, []), obj({}, []), None),
         "remote.updateRelays": (obj({"relays": relays}, ["relays"]), obj({}, []), None),
         "remote.unpair": (obj({}, []), obj({"unpaired": {"const": True}}, ["unpaired"]), None),
+        "remote.openDelegate": (obj({"principal": ref("DelegatePrincipal")}, ["principal"]),
+                                obj({"delegate_id": core("Id"), "client_id": core("Id"), "session_id": core("Id")},
+                                    ["delegate_id", "client_id", "session_id"]), None),
+        "remote.delegated": (obj({"delegate_id": core("Id"),
+                                  "method": {"allOf": [core("MethodName"), {"not": {"pattern": "^(local|remote)\\."}}]},
+                                  "params": {"type": "object"}}, ["delegate_id", "method", "params"]),
+                             {"type": "object"}, None),
+        "remote.closeDelegate": (obj({"delegate_id": core("Id")}, ["delegate_id"]),
+                                 obj({"closed": {"const": True}}, ["closed"]), None),
     }
     index = add_methods(defs, mtable)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": REMOTE_ID,
-        "title": "PWC Transport Profile REMOTE v0.1.0",
+        "title": "PWC Transport Profile REMOTE v0.2.0",
         "description": ("Nostr event envelope, decrypted plaintexts and remote.* methods of PWC-TRANSPORT-REMOTE-001 "
-                        "v0.1.0. Requires the Core and LOCAL schemas to be registered with the validator."),
+                        "v0.2.0, delegated principals included. Requires the Core and LOCAL schemas to be registered "
+                        "with the validator."),
         "x-pwc-methods": index,
         "$defs": defs,
     }
@@ -575,7 +574,7 @@ def write(name, schema):
 if __name__ == "__main__":
     write("pwc-core-0.2.1.schema.json", core_schema())
     write("pwc-core-0.2.1.strict.schema.json", core_schema(strict=True))
-    write("pwc-transport-local-0.1.0.schema.json", local_schema())
-    write("pwc-transport-browser-0.1.0.schema.json", browser_schema())
-    write("pwc-transport-remote-0.1.0.schema.json", remote_schema())
+    write("pwc-transport-local-0.2.0.schema.json", local_schema())
+    write("pwc-transport-browser-0.2.0.schema.json", browser_schema())
+    write("pwc-transport-remote-0.2.0.schema.json", remote_schema())
     print("written")

@@ -2,8 +2,8 @@
 ## Approval Interface Guidelines
 
 **Specification:** PWC-UX-001  
-**Version:** 0.1.0 (review draft)  
-**Date:** 2026-11-21  
+**Version:** 0.1.1 (review draft)  
+**Date:** 2026-12-08  
 **Language:** English  
 **License:** CC BY 4.0  
 **Status:** *Informative.* Requirements quoted with "MUST" are restatements of the normative sections cited; everything else is advice.
@@ -24,7 +24,7 @@
 | Transport | Primary line | Secondary line | Never |
 |---|---|---|---|
 | BROWSER | The origin, registrable domain in bold, e.g. `https://app.**example.com**` | "Private window" if applicable; claimed site name, marked as claimed | The page title or icon as the main identity |
-| BROWSER via bridge | The origin, as above | "via ⟨bridge name⟩" | Hiding that a bridge forwarded it |
+| BROWSER via bridge | The origin, as above | "via ⟨extension name⟩", the name marked as claimed | Hiding that a bridge forwarded it |
 | LOCAL | The application as reported by the operating system, e.g. its executable path and signer | The claimed name, marked "name given by the application" | The claimed name alone |
 | REMOTE, MOBILE | The paired name, marked as claimed, and the pairing date | "Paired from another device" | Any suggestion that the name is verified |
 
@@ -89,8 +89,8 @@ A warning is acknowledged by a separate action, such as a checkbox, before the a
 
 ## 7. Pairing prompts
 
-- **LOCAL** (LOCAL §5.3): show the six-digit code large and ask the User to check that the application shows the same code. A delegator pairing (LOCAL §5.8) gets its own stronger wording: "This application will act for websites. The wallet will trust the website addresses it reports."
-- **REMOTE and MOBILE** (REMOTE §4.4): show the SAS large on both devices, and keep it visible until the User confirms. The Client asks "Does your wallet show 084 418?" with "Yes" and "No" buttons, never a single "Continue".
+- **LOCAL** (LOCAL §5.3): show the six-digit code large and ask the User to check that the application shows the same code.
+- **REMOTE and MOBILE** (REMOTE §4.4): show the SAS large on both devices, and keep it visible until the User confirms. The Client asks "Does your wallet show 084 418?" with "Yes" and "No" buttons, never a single "Continue". A delegator pairing (REMOTE §4.6) gets its own stronger wording: "This application will act for websites. The wallet will trust the website addresses it reports. Each website will still ask for its own permission."
 - **BROWSER**: there is no pairing; the first permission prompt is the first contact.
 
 ## 8. Preventing approval fatigue
@@ -106,7 +106,7 @@ Provide a screen that lists, for each Client:
 
 - the requester identity (§2), pairing date and last activity;
 - its grants with scopes, accounts, expiry and limits, each revocable;
-- for delegators, every delegated origin, each revocable (LOCAL §5.8);
+- for delegators, every delegated origin, each revocable (REMOTE §6.2);
 - a button to unpair, which revokes everything (LOCAL §5.7, REMOTE §6).
 
 ## 10. Locked wallets and hardware signers
@@ -116,9 +116,15 @@ Provide a screen that lists, for each Client:
 
 ## 11. References
 
-- PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001, -REMOTE-001 and -MOBILE-001 v0.1.0
-- PWC-SECURITY-001 v0.1.0
+- PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001 and -REMOTE-001 v0.2.0; PWC-TRANSPORT-MOBILE-001 v0.1.0
+- PWC-SECURITY-001 v0.2.0
+
+## Appendix A. Change history
+
+### A.1 Changes from v0.1.0
+
+- Delegator pairing and delegated origins point to REMOTE v0.2.0, where they moved from LOCAL; the wording of the delegator pairing prompt names the third statement REMOTE §4.6 requires; a bridge's name is marked as claimed.
 
 ---
 
-**End of PWC-UX-001 v0.1.0.**
+**End of PWC-UX-001 v0.1.1.**

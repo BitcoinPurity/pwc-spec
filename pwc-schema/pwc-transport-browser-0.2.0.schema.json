@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://purity-wallet-connect.invalid/schema/pwc-transport-browser-0.1.0.schema.json",
-  "title": "PWC Transport Profile BROWSER v0.1.0",
-  "description": "JSON-representable values of PWC-TRANSPORT-BROWSER-001 v0.1.0: the announced provider info, the request arguments and the members of a rejection error. The provider object itself is a JavaScript object and is not described here.",
+  "$id": "https://purity-wallet-connect.invalid/schema/pwc-transport-browser-0.2.0.schema.json",
+  "title": "PWC Transport Profile BROWSER v0.2.0",
+  "description": "JSON-representable values of PWC-TRANSPORT-BROWSER-001 v0.2.0: the announced provider info, the request arguments and the members of a rejection error. The provider object itself is a JavaScript object and is not described here.",
   "$defs": {
     "PwcProviderInfo": {
       "type": "object",

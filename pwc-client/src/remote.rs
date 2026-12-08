@@ -276,7 +276,6 @@ impl Session {
             provider: p.provider,
             pwc_version: p.pwc_version,
             max_frame_bytes: p.max_message_bytes,
-            delegation: false,
         };
         let pairing = self;
         // A UI may confirm synchronously from a different thread.

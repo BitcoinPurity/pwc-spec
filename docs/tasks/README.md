@@ -17,7 +17,7 @@ Requirements: `input/requirements.md`. Each task writes its failing tests first,
 
 Test files are in `pwc-provider/tests/`. C-15 and C-54 (an accepted and a repeated broadcast) need a signed transaction and are checked by the end-to-end test in `core_sign.rs`.
 
-Not applicable: C-21 (no external signer), L-13 (a Client-side test), L-29 to L-34 (delegation; L-29's `UNSUPPORTED_OPERATION` is checked in `core_access.rs`). L-02 needs a second operating-system user and remains a manual test. L-24 is covered on Windows by `tests/windows_pipe.rs` (TASK-018), except a pipe created by another user, which needs a second user and remains manual.
+Not applicable: C-21 (no external signer), L-13 (a Client-side test), L-29 to L-34 (delegation over LOCAL, removed in LOCAL v0.2.0; `core_access.rs` checks that its methods are unknown). L-02 needs a second operating-system user and remains a manual test. L-24 is covered on Windows by `tests/windows_pipe.rs` (TASK-018), except a pipe created by another user, which needs a second user and remains manual.
 
 ## Java Provider SDK
 
@@ -70,6 +70,23 @@ Requirements: `input/requirements.md` §9. The Rust tests use a relay and a REMO
 
 Not applicable: R-01, R-02, R-04, R-13, R-16 and R-17 are tests of the Client side; TASK-CLIENT-007 covers them.
 
+## Web pages through a browser extension over REMOTE
+
+Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". M30 is step 1, the specifications; milestones 1 to 5 of that section are M31 to M35, one pull request each. The tasks of milestone 4 are in the `pwc-client-js` part below.
+
+| Task | Title | Milestone | Tests covered | Status |
+|---|---|---|---|---|
+| [TASK-032](TASK-032.md) | Specifications for delegation over REMOTE and loopback relays | M30 | — | Done |
+| [TASK-033](TASK-033.md) | Remove the LOCAL delegation stubs | M31 | — | Done |
+| [TASK-034](TASK-034.md) | Delegator pairing and delegated sessions | M31 | R-19 to R-25, R-27, R-30 to R-32; R-33 (Provider side) | Done |
+| [TASK-035](TASK-035.md) | Delegated principals in the host interface and the saved state | M31 | R-20 (after a restart), R-28, R-29 | Done |
+| [TASK-036](TASK-036.md) | Loopback relay crate | M32 | R-34 to R-38 | Planned |
+| [TASK-037](TASK-037.md) | Loopback relay in the demo binary, the tests and `remote_peer` | M32 | REMOTE §5.7 | Planned |
+| [TASK-038](TASK-038.md) | Delegation and the loopback relay in the Java Provider SDK 0.4.0 | M33 | — | Planned |
+| [TASK-039](TASK-039.md) | JavaScript in the Client guide, and the conformance counts | M35 | — | Planned |
+
+Not applicable here: R-26 is a test of the Client side (TASK-JS-004). B-01 to B-21 need a browser and an extension, which this repository does not contain.
+
 # PWC Client (Rust)
 
 | Task | Title | Tests covered | Status |
@@ -94,3 +111,14 @@ Test files are in `pwc-client/tests/`. Client tasks are numbered `TASK-CLIENT-0x
 | [TASK-FFI-003](TASK-FFI-003.md) | REMOTE from Python | Done |
 
 The Python test is `pwc-client-ffi/tests/test_bindings.py`, run by `pwc-client-ffi/tests/python.rs`.
+
+# PWC Client for JavaScript (pwc-client-js)
+
+Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE", §2.5. Milestone M34.
+
+| Task | Title | Tests covered | Status |
+|---|---|---|---|
+| [TASK-JS-001](TASK-JS-001.md) | Package scaffold, storage interface and cryptography | R-03; NIP-44 version 2 vectors | Planned |
+| [TASK-JS-002](TASK-JS-002.md) | Events, parts and relay connections | R-33 (Client side); REMOTE §5.2 to §5.6 (Client side) | Planned |
+| [TASK-JS-003](TASK-JS-003.md) | Invitation, pairing, requests, events and resume | R-01, R-02, R-04, R-13, R-16, R-17 | Planned |
+| [TASK-JS-004](TASK-JS-004.md) | Delegator operations, end to end against the Rust Provider, and CI | R-26; R-12 end to end | Planned |

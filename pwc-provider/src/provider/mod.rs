@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use crate::backend::{AccountInfo, BackendEvent, Reserved, WalletBackend, WalletInfo, WalletState};
 use crate::error::{err, ErrorCode, PwcError};
 use crate::methods::{self, Resource};
-use crate::prompt::{PairingRequest, PeerInfo, Prompt, RemotePairingRequest, RemotePeer, Requester};
+use crate::prompt::{Delegation, PairingRequest, PeerInfo, Prompt, RemotePairingRequest, RemotePeer, Requester};
 use crate::types::{random_bytes, FeeRate, Id, Text, Timestamp};
 
 pub use grants::Grant;
@@ -76,6 +76,8 @@ pub struct Config {
     pub auth_failure_delay: Duration,
     pub prompt_limit: RateLimit,
     pub event_buffer: usize,
+    /// Whether REMOTE Clients may pair as delegators and open delegated principals (REMOTE §4.6, §6.2).
+    pub delegation: bool,
 }
 
 impl Default for Config {
@@ -104,6 +106,7 @@ impl Default for Config {
                 window: minute,
             },
             event_buffer: 1024,
+            delegation: false,
         }
     }
 }
@@ -121,9 +124,12 @@ pub struct PairedClient {
     /// Present for a Client paired over REMOTE.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemotePeer>,
+    /// A REMOTE pairing that may open delegated principals (REMOTE §4.6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delegator: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct ClientRecord {
     info: PairedClient,
     /// The LOCAL `client_secret`. A REMOTE pairing has a random one that no Client knows.
@@ -131,6 +137,24 @@ struct ClientRecord {
     secret: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     remote: Option<RemoteRecord>,
+    /// Present for a delegated principal (REMOTE §6.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delegation: Option<DelegationRecord>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct DelegationRecord {
+    delegator: Id,
+    origin: String,
+    private: bool,
+}
+
+/// A website a delegator acts for, as shown in the Provider's list of pairings (REMOTE §6.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegatedPrincipal {
+    pub client_id: Id,
+    pub origin: String,
+    pub private: bool,
 }
 
 /// What the Provider keeps of a REMOTE pairing besides `PairedClient::remote` (REMOTE §3, §4.3).
@@ -156,7 +180,7 @@ mod hex32 {
 }
 
 /// State that survives in a snapshot.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct State {
     #[serde(with = "hex32")]
     cursor_key: [u8; 32],
@@ -165,6 +189,32 @@ struct State {
     operations: BTreeMap<Id, OpRecord>,
     idempotency: BTreeMap<String, IdemRecord>,
     reservations: BTreeMap<Id, Reservation>,
+}
+
+impl State {
+    /// Deletes a Client with its grants, Operations, idempotency records and reservations. Returns the
+    /// deleted Operations.
+    fn forget(&mut self, client_id: &Id) -> Vec<Id> {
+        self.clients.remove(client_id);
+        let grants: Vec<Id> = self
+            .grants
+            .values()
+            .filter(|g| &g.client_id == client_id)
+            .map(|g| g.grant_id.clone())
+            .collect();
+        self.grants.retain(|_, g| &g.client_id != client_id);
+        self.reservations.retain(|_, r| !grants.contains(&r.grant_id));
+        let ops: Vec<Id> = self
+            .operations
+            .values()
+            .filter(|o| &o.client_id == client_id)
+            .map(|o| o.op.operation_id.clone())
+            .collect();
+        self.operations.retain(|_, o| &o.client_id != client_id);
+        let prefix = format!("{client_id}\u{0}");
+        self.idempotency.retain(|k, _| !k.starts_with(&prefix));
+        ops
+    }
 }
 
 const SNAPSHOT_VERSION: u64 = 1;
@@ -205,12 +255,14 @@ pub(crate) enum Outbound {
     Close,
 }
 
-/// A live authenticated connection.
+/// A live authenticated connection, or a delegated session (REMOTE §6.2).
 pub(crate) struct SessionHandle {
     pub client_id: Id,
     pub created_at: Timestamp,
     pub out: mpsc::Sender<Outbound>,
     pub kill: Arc<Notify>,
+    /// Set for a delegated session: its events go out as `remote.delegatedEvent` with this id.
+    pub delegate_id: Option<Id>,
 }
 
 struct RateLog<K>(HashMap<K, VecDeque<Instant>>);
@@ -244,6 +296,8 @@ struct Inner {
     pairings: RateLog<i32>,
     auth_failures: RateLog<i32>,
     prompt_log: RateLog<Id>,
+    /// The prompts of all delegated principals of one delegator, by the delegator's `client_id`.
+    delegator_prompts: RateLog<Id>,
     /// Dropping an entry stops the task waiting on that Operation's prompt, which withdraws the prompt.
     pending: HashMap<Id, oneshot::Sender<()>>,
 }
@@ -274,6 +328,7 @@ const AUTH_FAILED: &str = "Authentication failed";
 /// Who may receive an event.
 enum Audience<'a> {
     Client(&'a Id),
+    Session(&'a Id),
     Wallet {
         wallet: &'a WalletInfo,
         readable_only: bool,
@@ -322,6 +377,7 @@ impl Provider {
             pairings: RateLog::new(),
             auth_failures: RateLog::new(),
             prompt_log: RateLog::new(),
+            delegator_prompts: RateLog::new(),
             pending: HashMap::new(),
         };
         let provider = Arc::new(Provider {
@@ -377,11 +433,21 @@ impl Provider {
 
     /// A snapshot of the paired Clients and their secrets, grants, Operations, idempotency records and
     /// reservations. It contains secrets: the host stores it at least as safely as its wallet files (LOCAL §7).
+    /// Private delegated principals are left out (REMOTE §6.2).
     pub fn save_state(&self) -> Vec<u8> {
-        let inner = self.lock();
+        let mut state = self.lock().state.clone();
+        let private: Vec<Id> = state
+            .clients
+            .values()
+            .filter(|c| c.delegation.as_ref().is_some_and(|d| d.private))
+            .map(|c| c.info.client_id.clone())
+            .collect();
+        for id in &private {
+            state.forget(id);
+        }
         serde_json::to_vec(&SnapshotRef {
             version: SNAPSHOT_VERSION,
-            state: &inner.state,
+            state: &state,
         })
         .expect("state serializes")
     }
@@ -407,9 +473,14 @@ impl Provider {
     // -----------------------------------------------------------------------------------------------------
     // Host-facing API
 
-    /// The Provider's list of paired Clients.
+    /// The Provider's list of paired Clients, without delegated principals.
     pub fn paired_clients(&self) -> Vec<PairedClient> {
-        self.lock().state.clients.values().map(|c| c.info.clone()).collect()
+        let inner = self.lock();
+        let clients = inner.state.clients.values();
+        clients
+            .filter(|c| c.delegation.is_none())
+            .map(|c| c.info.clone())
+            .collect()
     }
 
     /// Every grant, as `Grant` JSON objects, for the wallet's grant review UI (Core §6).
@@ -428,6 +499,55 @@ impl Provider {
     pub fn unpair_client(&self, client_id: &str) {
         let mut inner = self.lock();
         self.unpair(&mut inner, client_id);
+    }
+
+    /// The websites a delegator acts for, private ones included (REMOTE §6.2).
+    pub fn delegated_principals(&self, client_id: &str) -> Vec<DelegatedPrincipal> {
+        let inner = self.lock();
+        let clients = inner.state.clients.values();
+        clients
+            .filter_map(|c| {
+                let d = c.delegation.as_ref().filter(|d| d.delegator.as_str() == client_id)?;
+                Some(DelegatedPrincipal {
+                    client_id: c.info.client_id.clone(),
+                    origin: d.origin.clone(),
+                    private: d.private,
+                })
+            })
+            .collect()
+    }
+
+    /// Revokes one delegated origin from the wallet's own interface: deletes its principal and grants and ends
+    /// its delegated sessions (REMOTE §6.2). False if `client_id` is not a delegated principal.
+    pub fn revoke_delegated(&self, client_id: &str) -> bool {
+        let mut inner = self.lock();
+        let Some(id) = inner
+            .state
+            .clients
+            .get(client_id)
+            .filter(|c| c.delegation.is_some())
+            .map(|c| c.info.client_id.clone())
+        else {
+            return false;
+        };
+        let sessions: Vec<Id> = inner
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.client_id == id)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for s in &sessions {
+            self.emit(
+                &inner,
+                "session.expired",
+                None,
+                None,
+                json!({ "session_id": s }),
+                Audience::Session(s),
+            );
+        }
+        self.purge(&mut inner, &id);
+        true
     }
 
     // -----------------------------------------------------------------------------------------------------
@@ -471,6 +591,7 @@ impl Provider {
             last_connected_at: now,
             peer: request.peer.clone(),
             remote: None,
+            delegator: false,
         };
         self.lock().state.clients.insert(
             client_id.clone(),
@@ -478,6 +599,7 @@ impl Provider {
                 info,
                 secret,
                 remote: None,
+                delegation: None,
             },
         );
         (client_id, secret)
@@ -507,6 +629,7 @@ impl Provider {
         claimed_name: Text,
         peer: RemotePeer,
         record: RemoteRecord,
+        delegator: bool,
     ) -> PairedClient {
         let now = Timestamp::now();
         let info = PairedClient {
@@ -517,11 +640,13 @@ impl Provider {
             last_connected_at: now,
             peer: PeerInfo::default(),
             remote: Some(peer),
+            delegator,
         };
         let record = ClientRecord {
             info: info.clone(),
             secret: random_bytes(),
             remote: Some(record),
+            delegation: None,
         };
         self.lock().state.clients.insert(client_id, record);
         info
@@ -573,8 +698,91 @@ impl Provider {
             created_at: client.paired_at,
             out,
             kill,
+            delegate_id: None,
         };
         self.lock().sessions.insert(session_id.clone(), handle);
+    }
+
+    /// `remote.openDelegate`: opens a delegated session of the delegator whose session is `pairing`, for the
+    /// principal of `origin`, created when needed (REMOTE §6.2). Returns the principal's `client_id` and the
+    /// session's `session_id`; `None` if the delegator is no longer paired.
+    pub(crate) fn open_delegated(
+        &self,
+        pairing: &Id,
+        delegate_id: &Id,
+        origin: &str,
+        private: bool,
+    ) -> Option<(Id, Id)> {
+        let mut inner = self.lock();
+        let p = inner.sessions.get(pairing)?;
+        let (delegator, out, kill) = (p.client_id.clone(), p.out.clone(), p.kill.clone());
+        let via = &inner.state.clients.get(&delegator)?.info;
+        let peer = via.remote.clone();
+        let known = inner.state.clients.values().find(|c| {
+            c.delegation
+                .as_ref()
+                .is_some_and(|d| !private && !d.private && d.delegator == delegator && d.origin == origin)
+        });
+        let client_id = match known {
+            Some(c) => c.info.client_id.clone(),
+            None => {
+                let now = Timestamp::now();
+                let client_id = Id::random("cl");
+                let info = PairedClient {
+                    client_id: client_id.clone(),
+                    claimed_name: Text(origin.to_string()),
+                    claimed_description: None,
+                    paired_at: now,
+                    last_connected_at: now,
+                    peer: PeerInfo::default(),
+                    remote: peer,
+                    delegator: false,
+                };
+                let record = ClientRecord {
+                    info,
+                    secret: random_bytes(),
+                    remote: None,
+                    delegation: Some(DelegationRecord {
+                        delegator,
+                        origin: origin.to_string(),
+                        private,
+                    }),
+                };
+                inner.state.clients.insert(client_id.clone(), record);
+                client_id
+            }
+        };
+        let session_id = Id::random("ss");
+        let handle = SessionHandle {
+            client_id: client_id.clone(),
+            created_at: Timestamp::now(),
+            out,
+            kill,
+            delegate_id: Some(delegate_id.clone()),
+        };
+        inner.sessions.insert(session_id.clone(), handle);
+        Some((client_id, session_id))
+    }
+
+    /// Ends a delegated session; a private principal is deleted with it (REMOTE §6.2).
+    pub(crate) fn close_delegated(&self, session_id: &Id) {
+        let mut inner = self.lock();
+        let Some(session) = inner.sessions.remove(session_id) else {
+            return;
+        };
+        let private = inner
+            .state
+            .clients
+            .get(&session.client_id)
+            .and_then(|c| c.delegation.as_ref())
+            .is_some_and(|d| d.private);
+        if private {
+            self.purge(&mut inner, &session.client_id);
+        }
+    }
+
+    pub(crate) fn has_session(&self, session_id: &Id) -> bool {
+        self.lock().sessions.contains_key(session_id)
     }
 
     /// Verifies a `local.authenticate` proof and returns the server proof (LOCAL §5.4).
@@ -618,6 +826,7 @@ impl Provider {
             created_at: Timestamp::now(),
             out,
             kill,
+            delegate_id: None,
         };
         self.lock().sessions.insert(session_id.clone(), handle);
         session_id
@@ -714,8 +923,14 @@ impl Provider {
                 return Err(err(ErrorCode::RateLimited, "Too many unfinished Operations"));
             }
         }
-        if spec.prompts && inner.prompt_log.full(&client_id, self.config.prompt_limit) {
-            return Err(err(ErrorCode::RateLimited, "Too many approval requests"));
+        if spec.prompts {
+            let delegator = inner.state.clients.get(&client_id).and_then(|c| c.delegation.as_ref());
+            let delegator = delegator.map(|d| d.delegator.clone());
+            if inner.prompt_log.full(&client_id, self.config.prompt_limit)
+                || delegator.is_some_and(|d| inner.delegator_prompts.full(&d, self.config.prompt_limit))
+            {
+                return Err(err(ErrorCode::RateLimited, "Too many approval requests"));
+            }
         }
         // 10: method-specific checks and execution
         let ctx = handlers::Ctx {
@@ -974,6 +1189,9 @@ impl Provider {
         F: FnOnce(&Arc<Provider>, &mut Guard, &Id, T) + Send + 'static,
     {
         inner.prompt_log.record(client_id.clone());
+        if let Some(d) = inner.state.clients.get(client_id).and_then(|c| c.delegation.clone()) {
+            inner.delegator_prompts.record(d.delegator);
+        }
         let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
         inner.pending.insert(op_id.clone(), cancel_tx);
         let _ = self.prompts.send(prompt);
@@ -1125,6 +1343,28 @@ impl Provider {
         }
         for s in inner.sessions.values().filter(|s| s.client_id == client_id) {
             s.kill.notify_one();
+        }
+        inner
+            .sessions
+            .retain(|_, s| s.client_id != client_id || s.delegate_id.is_none());
+        let principals: Vec<Id> = inner
+            .state
+            .clients
+            .values()
+            .filter(|c| c.delegation.as_ref().is_some_and(|d| d.delegator == client_id))
+            .map(|c| c.info.client_id.clone())
+            .collect();
+        for p in principals {
+            self.purge(inner, &p);
+        }
+    }
+
+    /// Deletes a delegated principal with its sessions, grants, Operations, idempotency records and
+    /// reservations. Its unfinished Operations' prompts are withdrawn.
+    fn purge(&self, inner: &mut Inner, client_id: &Id) {
+        inner.sessions.retain(|_, s| &s.client_id != client_id);
+        for id in inner.state.forget(client_id) {
+            inner.pending.remove(&id);
         }
     }
 
@@ -1306,17 +1546,28 @@ impl Provider {
         if let Some(o) = operation_id {
             event["operation_id"] = json!(o);
         }
-        let mut frame = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "method": "pwc.event", "params": event }))
-            .expect("event serializes");
-        frame.push(b'\n');
+        let frame = |delegate_id: &Option<Id>| {
+            let message = match delegate_id {
+                None => json!({ "jsonrpc": "2.0", "method": "pwc.event", "params": event }),
+                Some(d) => json!({
+                    "jsonrpc": "2.0",
+                    "method": "remote.delegatedEvent",
+                    "params": { "delegate_id": d, "event": event },
+                }),
+            };
+            let mut frame = serde_json::to_vec(&message).expect("event serializes");
+            frame.push(b'\n');
+            frame
+        };
         let readable = |w: &WalletInfo| wallet_readable(w).is_ok();
-        for s in inner.sessions.values() {
+        for (session_id, s) in &inner.sessions {
             let grants: Vec<&Grant> = self.active_grants(inner, &s.client_id, now).collect();
             if !grants.iter().any(|g| g.has_scope("events:read")) {
                 continue;
             }
             let allowed = match &audience {
                 Audience::Client(c) => &s.client_id == *c,
+                Audience::Session(id) => session_id == *id,
                 Audience::Wallet { wallet, readable_only } => {
                     (!readable_only || readable(wallet))
                         && grants
@@ -1329,7 +1580,7 @@ impl Provider {
                     scope,
                 } => *readable && grants.iter().any(|g| g.has_scope(scope) && g.covers_account(account)),
             };
-            if allowed && s.out.try_send(Outbound::Frame(frame.clone())).is_err() {
+            if allowed && s.out.try_send(Outbound::Frame(frame(&s.delegate_id))).is_err() {
                 s.kill.notify_one();
             }
         }
@@ -1337,17 +1588,27 @@ impl Provider {
 
     /// The Client a prompt is for. It may have been unpaired while a backend call ran.
     fn requester(&self, inner: &Inner, client_id: &Id) -> Result<Requester, PwcError> {
-        let info = &inner
-            .state
-            .clients
-            .get(client_id)
-            .ok_or_else(|| err(ErrorCode::Unauthenticated, "The Client was unpaired"))?
-            .info;
+        let unpaired = || err(ErrorCode::Unauthenticated, "The Client was unpaired");
+        let record = inner.state.clients.get(client_id).ok_or_else(unpaired)?;
+        let delegation = match &record.delegation {
+            None => None,
+            Some(d) => {
+                let via = &inner.state.clients.get(&d.delegator).ok_or_else(unpaired)?.info;
+                Some(Delegation {
+                    origin: d.origin.clone(),
+                    private: d.private,
+                    via_client_id: via.client_id.clone(),
+                    via_name: via.claimed_name.clone(),
+                })
+            }
+        };
+        let info = &record.info;
         Ok(Requester {
             client_id: client_id.clone(),
             claimed_name: info.claimed_name.clone(),
             peer: info.peer.clone(),
             remote: info.remote.clone(),
+            delegation,
         })
     }
 

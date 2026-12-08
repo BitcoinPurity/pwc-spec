@@ -188,7 +188,6 @@ struct PairParams {
     client_name: Text,
     client_description: Option<Text>,
     pairing_code: String,
-    delegator: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -439,9 +438,6 @@ impl Conn {
                 "local.hello" | "local.pair" | "local.authenticate" => {
                     unsupported("The connection is already authenticated")
                 }
-                "local.openDelegate" | "local.delegated" | "local.closeDelegate" => {
-                    unsupported("Delegated principals are not implemented")
-                }
                 _ if method.starts_with("local.") => (
                     Err(err(
                         ErrorCode::UnsupportedMethod,
@@ -488,7 +484,6 @@ impl Conn {
             "provider": {"name": c.provider_name, "version": c.provider_version},
             "max_frame_bytes": MAX_FRAME_BYTES,
             "server_nonce": Hex(nonce.to_vec()),
-            "delegation": false,
         });
         (Ok(result), Next::Continue)
     }
@@ -507,14 +502,6 @@ impl Conn {
                 Err(err(ErrorCode::InvalidArgument, "pairing_code must be 6 decimal digits")),
             ))
             .await;
-            return Next::Continue;
-        }
-        if p.delegator == Some(true) {
-            let e = err(
-                ErrorCode::UnsupportedOperation,
-                "Delegated principals are not implemented",
-            );
-            self.send(response(&id, Err(e))).await;
             return Next::Continue;
         }
         let request = PairingRequest {

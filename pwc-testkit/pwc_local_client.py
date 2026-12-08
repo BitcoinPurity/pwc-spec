@@ -91,13 +91,10 @@ class LocalClient:
         self.hello = self.request("local.hello", {"protocols": ["pwc-local/1"]})
         return self.hello
 
-    def pair(self, client_name, delegator=False):
+    def pair(self, client_name):
         code = f"{secrets.randbelow(1_000_000):06d}"
         print(f"Pairing code: {code} (compare it with the wallet)")
-        params = {"client_name": client_name, "pairing_code": code}
-        if delegator:
-            params["delegator"] = True
-        return self.request("local.pair", params)
+        return self.request("local.pair", {"client_name": client_name, "pairing_code": code})
 
     def authenticate(self, client_id, client_secret_hex):
         secret = bytes.fromhex(client_secret_hex)

@@ -233,6 +233,7 @@ async fn serve(
                 "protocol": "pwc-local/1", "pwc_version": "0.2.1", "provider_id": PROVIDER_ID,
                 "provider": {"name": "Fake Wallet", "version": "1.0.0"},
                 "max_frame_bytes": options.max_frame_bytes.unwrap_or(1_048_576),
+                // "delegation" as a Provider of LOCAL v0.1.0 sends it; the Client ignores it.
                 "server_nonce": hex(&server_nonce), "delegation": false,
             })),
             "local.pair" => {

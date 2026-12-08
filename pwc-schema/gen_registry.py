@@ -1,4 +1,4 @@
-"""Generate the PWC registry: pwc-registry-0.1.0.json and PWC-Registry-v0.1.0-EN.md.
+"""Generate the PWC registry: pwc-registry-0.2.0.json and PWC-Registry-v0.2.0-EN.md.
 
 Usage: python3 gen_registry.py <PWC-Core.md> <output-dir-for-markdown>
 Error meanings, scope descriptions and event payloads are read from the Core text so that the registry cannot
@@ -37,9 +37,9 @@ scopes = rows(section("## 6. Permission scopes", "## 7."), r"[a-z]+:[a-z]+")
 events = rows(section("### 8.6", "## 9."), r"[a-z]+\.[a-zA-Z]+")
 
 CORE = "PWC-CORE-001 v0.2.1"
-LOCAL = "PWC-TRANSPORT-LOCAL-001 v0.1.0"
-REMOTE = "PWC-TRANSPORT-REMOTE-001 v0.1.0"
-BROWSER = "PWC-TRANSPORT-BROWSER-001 v0.1.0"
+LOCAL = "PWC-TRANSPORT-LOCAL-001 v0.2.0"
+REMOTE = "PWC-TRANSPORT-REMOTE-001 v0.2.0"
+BROWSER = "PWC-TRANSPORT-BROWSER-001 v0.2.0"
 MOBILE = "PWC-TRANSPORT-MOBILE-001 v0.1.0"
 
 READ_V1 = {"pwc.getCapabilities", "session.getInfo", "session.requestPermissions", "session.getPermissions",
@@ -76,19 +76,19 @@ methods = [
     ("local.pair", None, False, False, LOCAL + " §5.3"),
     ("local.authenticate", None, False, False, LOCAL + " §5.4"),
     ("local.unpair", None, False, False, LOCAL + " §5.7"),
-    ("local.openDelegate", None, False, False, LOCAL + " §5.8"),
-    ("local.delegated", None, False, False, LOCAL + " §5.8"),
-    ("local.closeDelegate", None, False, False, LOCAL + " §5.8"),
-    ("remote.ping", None, False, False, REMOTE + " §6"),
-    ("remote.updateRelays", None, False, False, REMOTE + " §6"),
-    ("remote.unpair", None, False, False, REMOTE + " §6"),
+    ("remote.ping", None, False, False, REMOTE + " §6.1"),
+    ("remote.updateRelays", None, False, False, REMOTE + " §6.1"),
+    ("remote.unpair", None, False, False, REMOTE + " §6.1"),
+    ("remote.openDelegate", None, False, False, REMOTE + " §6.2"),
+    ("remote.delegated", None, False, False, REMOTE + " §6.2"),
+    ("remote.closeDelegate", None, False, False, REMOTE + " §6.2"),
 ]
 notifications = [
     ("pwc.event", "Provider to Client", LOCAL + " §8; " + REMOTE + " §5.3"),
-    ("local.delegatedEvent", "Provider to delegator", LOCAL + " §5.8"),
     ("remote.paired", "Provider to Client", REMOTE + " §4.3"),
     ("remote.pairingRejected", "Provider to Client", REMOTE + " §4.2"),
     ("remote.relaysChanged", "Provider to Client", REMOTE + " §5.2"),
+    ("remote.delegatedEvent", "Provider to delegator", REMOTE + " §6.2"),
 ]
 features = [
     ("coin_control", "`psbt.create` honors `selected_utxos`"),
@@ -120,8 +120,11 @@ identifiers = [
     ("Event type `pwcevent`", "Core events on the page interface", BROWSER + " §4.3"),
     ("Error name `PwcError`", "`name` of a rejected request's `Error`", BROWSER + " §4.2"),
     ("URI scheme `pwc-remote`", "Pairing URI", REMOTE + " §4.1"),
+    ("URI parameter `delegator`", "Asks for delegator pairing", REMOTE + " §4.6"),
     ("Nostr event kind `27180`", "PWC messages (ephemeral; registration pending)", REMOTE + " §5.1"),
     ("Hash label `PWC-REMOTE-1 sas`", "Short authentication string", REMOTE + " §4.4"),
+    ("Address `ws://127.0.0.1:27180`", "Default address of a loopback relay", REMOTE + " §5.7"),
+    ("Principal kind `web_origin`", "`DelegatePrincipal.kind` of a website", REMOTE + " §6.2"),
     ("Link parameter `pwc_session`", "Session reference in wake and return links", MOBILE + " §3"),
 ]
 provider_ids = [("puritywallet", "PurityWallet desktop and its future mobile and extension editions")]
@@ -141,7 +144,7 @@ for m in schema["x-pwc-methods"]:
     assert has_key == next(x[3] for x in methods if x[0] == m), m
 
 registry = {
-    "registry_version": "0.1.0",
+    "registry_version": "0.2.0",
     "covers": [CORE, LOCAL, BROWSER, REMOTE, MOBILE],
     "methods": [{"name": n, "scope": s, "returns_operation": o, "idempotency_key": k,
                  "pwc_core_read_v1": n in READ_V1, "pwc_psbt_signer_v1": n == "psbt.sign", "defined_in": d}
@@ -162,7 +165,7 @@ registry = {
     "provider_ids": [{"provider_id": p, "holder": h} for p, h in provider_ids],
     "extension_namespace": "vendor.<reverse-domain>.<name>",
 }
-(HERE / "pwc-registry-0.1.0.json").write_text(json.dumps(registry, indent=2, ensure_ascii=False) + "\n",
+(HERE / "pwc-registry-0.2.0.json").write_text(json.dumps(registry, indent=2, ensure_ascii=False) + "\n",
                                               encoding="utf-8")
 
 
@@ -178,14 +181,14 @@ md = f"""# Purity Wallet Connect (PWC)
 ## Registry of Names and Identifiers
 
 **Specification:** PWC-REGISTRY-001{BR}
-**Version:** 0.1.0 (review draft){BR}
-**Date:** 2026-11-21{BR}
+**Version:** 0.2.0 (review draft){BR}
+**Date:** 2026-12-08{BR}
 **Language:** English{BR}
 **License:** CC BY 4.0{BR}
 **Covers:** {CORE}; {LOCAL}; {BROWSER}; {REMOTE}; {MOBILE}{BR}
 **Status:** Proposed; maintained under PWC-GOVERNANCE-001
 
-> **Scope rule:** This registry lists every name and identifier that the PWC specifications define, so that implementations and extensions do not collide. It defines no behavior: each entry points to the section that does. A machine-readable copy is published alongside as `pwc-registry-0.1.0.json`; the two are generated from the same source.
+> **Scope rule:** This registry lists every name and identifier that the PWC specifications define, so that implementations and extensions do not collide. It defines no behavior: each entry points to the section that does. A machine-readable copy is published alongside as `pwc-registry-0.2.0.json`; the two are generated from the same source.
 
 ## 1. How names are allocated
 
@@ -260,10 +263,18 @@ Message formats (Core §3.2, §8.4): {", ".join(f"`{f}`" for f in message_format
 - {MOBILE}
 - PWC-GOVERNANCE-001 v0.1.0
 
+## Appendix A. Change history
+
+### A.1 Changes from v0.1.0
+
+- Delegated principals moved from LOCAL to REMOTE: added the methods `remote.openDelegate`, `remote.delegated` and `remote.closeDelegate`, the notification `remote.delegatedEvent`, the URI parameter `delegator` and the principal kind `web_origin`; removed the three `local.*` delegation methods and their notification.
+- Added the default address of a loopback relay.
+- The `remote.*` methods point to REMOTE §6.1; LOCAL, BROWSER and REMOTE are covered in v0.2.0.
+
 ---
 
-**End of PWC-REGISTRY-001 v0.1.0.**
+**End of PWC-REGISTRY-001 v0.2.0.**
 """
-(out_dir / "PWC-Registry-v0.1.0-EN.md").write_text(md, encoding="utf-8")
+(out_dir / "PWC-Registry-v0.2.0-EN.md").write_text(md, encoding="utf-8")
 print(f"registry: {len(methods)} methods, {len(notifications)} notifications, {len(scopes)} scopes, "
       f"{len(errors)} errors, {len(events)} events")

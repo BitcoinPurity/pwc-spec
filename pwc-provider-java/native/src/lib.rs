@@ -229,6 +229,7 @@ pub(crate) fn config_from_java(env: &mut JNIEnv, c: &JObject) -> Result<Config> 
         auth_failure_limit: rate_limit_field(env, c, "authFailureLimit")?,
         auth_failure_delay: duration_field(env, c, "authFailureDelay")?,
         prompt_limit: rate_limit_field(env, c, "promptLimit")?,
+        delegation: false,
         event_buffer: usize::try_from(event_buffer)
             .ok()
             .filter(|b| *b > 0)

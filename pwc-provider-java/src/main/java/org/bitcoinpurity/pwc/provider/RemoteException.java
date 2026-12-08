@@ -14,7 +14,9 @@ public final class RemoteException extends Exception {
         /** The pairing prompt was not answered in time. */
         EXPIRED,
         /** None of the Client's relays took the answer. */
-        RELAY_UNAVAILABLE
+        RELAY_UNAVAILABLE,
+        /** The Client asked to act on behalf of websites, and delegation is off. */
+        DELEGATION_DISABLED
     }
 
     private final Kind kind;

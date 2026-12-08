@@ -26,7 +26,9 @@ pwc-provider/
 │   ├── local/
 │   │   ├── unix.rs     endpoint directory and AF_UNIX socket, peer check through SO_PEERCRED
 │   │   └── windows.rs  named pipe with first-instance flag and DACL, peer check through the process token
-│   └── remote.rs       REMOTE transport: pairing URI, events, replay protection, parts, remote.* methods
+│   ├── remote.rs       REMOTE transport: pairing URI, events, replay protection, parts, remote.* methods
+│   └── remote/
+│       └── delegate.rs the delegated sessions of a delegator pairing
 ├── examples/
 │   └── remote_peer.rs  the relay and the REMOTE Client of the tests as a program
 └── tests/              integration tests over the Unix socket, and over a relay inside the tests
@@ -365,3 +367,73 @@ Asynchronous methods are exported with UniFFI's Tokio support: the library runs 
 | uniffi 0.32 (`cli`) | The binding generator program in `pwc-client-ffi` |
 | pwc-provider, tempfile, tokio (tests only) | The Provider for the Python test |
 | base64, bitcoin, futures-util, getrandom, jsonschema, nostr, serde_json, tokio-tungstenite (tests only) | Needed by the relay of the Provider's tests, which the Python test includes by path |
+
+# Web pages through a browser extension
+
+Section 1 is implemented; the other sections are the planned design. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
+
+```text
+web page ──BROWSER page interface──► extension (pwc-client-js, delegator pairing)
+                                        │ REMOTE events
+                                        ▼
+                    loopback relay (127.0.0.1) or public relays
+                                        │
+                                        ▼
+            remote.rs: pairing task ──► delegated sessions ──► Provider::handle(delegated session, …)
+```
+
+## 1. Delegation in `pwc-provider` (milestone 1)
+
+| Module | Change |
+|---|---|
+| `src/remote.rs` | The URI parameter `delegator`; `delegator: true` in `remote.paired`; `remote.openDelegate`, `remote.delegated` and `remote.closeDelegate` answered in the pairing task; the limits on unanswered requests |
+| `src/remote/delegate.rs` | The open delegated sessions of one pairing: `delegate_id` to session, the limit on sessions, the parameters and origins of the three methods |
+| `src/provider/mod.rs` | A delegated principal is a Client with a `delegation` record (delegator `client_id`, origin, `private`): looked up or created for the pair (delegator, origin), deleted with its grants for a private principal when its session ends, listed and revoked by the host, deleted with its delegator. The prompt rate of a delegated principal is counted for it and for its delegator. `remote.delegatedEvent` is built by `emit` for a delegated session |
+| `src/prompt.rs` | `RemotePairingRequest.delegator`; `Requester.delegation` |
+| `src/main.rs` | `--delegation` |
+
+- A delegated session is a session like the pairing's own, with its own `session_id` and the delegated `client_id`. Its requests run in the pairing's `JoinSet`; its events go out as `remote.delegatedEvent` through the pairing's output channel, and it shares the pairing's kill signal. Ending it removes its session, so that its later requests give `UNAUTHENTICATED`; the pairing task forgets ended sessions when it next opens one, and closes its open ones when it stops.
+- The pairing task answers `remote.delegated` with the inner request's response, as `local.rs` answers a Core method; the order of checks of Core §8 runs unchanged in the delegated session.
+- Snapshot: the Client record gains an optional `delegation`; private principals are not written. The version stays 1, and a snapshot without the member loads.
+
+## 2. `pwc-loopback-relay` (milestone 2)
+
+```text
+pwc-loopback-relay/
+├── Cargo.toml
+├── src/lib.rs      LoopbackRelay, Config: listener, handshake checks, connections, subscriptions, fan-out
+└── tests/relay.rs  limits, handshakes, no storage, pairing end to end with pwc-provider
+```
+
+- `LoopbackRelay::start` binds `127.0.0.1:<port>` and spawns the accept task. Each connection is checked during the WebSocket handshake (`accept_hdr_async`): over the connection limit gives 503, an `Origin` that is `null` or an `http` or `https` origin gives 403.
+- One task per connection reads its messages; a bounded output channel and a writer task send to it. Subscriptions live in a map shared by the connections. An accepted `EVENT` is answered with `OK` and handed to every matching subscription at once, then dropped; a connection whose output channel is full does not get it. Nothing is written to disk.
+- `close` and drop stop the accept task and close every connection.
+- Dependencies: tokio, tokio-tungstenite 0.30, futures-util, serde_json. The tests of `pwc-provider`, `pwc-client` and `pwc-client-ffi` take it as a development dependency, through `pwc-provider/tests/common/remote.rs`.
+
+## 3. Java Provider SDK 0.4.0 (milestone 3)
+
+- `native/src/provider.rs`: the delegation member of `Config`, `delegatedPrincipals`, `revokeDelegated`; `native/src/prompts.rs`: `delegator` of the REMOTE pairing prompt and `delegation` of the requester; a new `native/src/loopback.rs` for `LoopbackRelay`.
+- Java: `Delegation`, `DelegatedPrincipal` and `LoopbackRelay` are new; `Config`, `RemotePairingPrompt`, `Requester`, `PairedClient`, `Provider` and `RemoteException` gain members.
+
+## 4. `pwc-client-js` (milestone 4)
+
+```text
+pwc-client-js/
+├── package.json     private; the cryptography packages of decision P-4; typescript as the only development dependency
+├── tsconfig.json    libraries ES2022 and WebWorker; no DOM, no Node.js types
+├── src/
+│   ├── index.ts      exports
+│   ├── storage.ts    the Storage interface and the records kept in it
+│   ├── crypto.ts     keys, BIP-340 signatures, event ids, NIP-44 version 2, SAS
+│   ├── uri.ts        pairing URI, relay URL check
+│   ├── wire.ts       events, parts, checks of received events, the memory of event ids
+│   ├── relay.ts      one WebSocket per pairing and relay: reconnection, NIP-42, one event at a time, pauses
+│   ├── invitation.ts invitation, answer, SAS, confirmation
+│   ├── pairing.ts    requests, Core methods, remote.* methods, events, delegated sessions
+│   └── errors.ts     PwcError and the library's own errors
+└── test/            node:test: vectors, a scripted Provider, end to end against the Rust demo binary
+```
+
+- Every state change goes to `Storage` first and takes effect outside afterwards, so that a process ended at any point resumes in a state the Provider agrees with. `resume(storage)` reads the records, opens the connections and continues.
+- `pairing.ts` keeps the outstanding requests in memory only: after a restart the caller repeats them with the same `idempotency_key`.
+- The tests compile with `tsc` and run with `node --test`; the end-to-end tests start the Rust demo binary on a free port of the loopback relay.
