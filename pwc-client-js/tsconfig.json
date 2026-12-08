@@ -13,5 +13,5 @@
     "rewriteRelativeImportExtensions": true,
     "outDir": "dist"
   },
-  "include": ["src"]
+  "include": ["src", "examples"]
 }

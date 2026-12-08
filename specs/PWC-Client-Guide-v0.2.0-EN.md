@@ -8,7 +8,7 @@
 **License:** CC BY 4.0  
 **Status:** *Informative.* Requirements quoted with "MUST" restate the normative sections cited.
 
-> **Scope rule:** This guide shows how to build an application that uses a wallet through PWC: which transport to pick, the order of calls, how to retry safely, how to handle amounts and errors, and how to test. The examples were run against the mock Provider of the PWC test kit.
+> **Scope rule:** This guide shows how to build an application that uses a wallet through PWC: which transport to pick, the order of calls, how to retry safely, how to handle amounts and errors, and how to test. The LOCAL example runs against the mock Provider of the PWC test kit, and the extension example of §5.2 against the demo Provider of `pwc-provider`.
 
 ## 1. Choosing a transport
 
@@ -68,7 +68,9 @@ op = client.request("session.requestPermissions", {"scopes": ["wallets:read", "b
 
 Against the mock Provider, the first run prints a pairing code and the second run reconnects with the stored credential. Both end with `permission request: awaiting_approval` and `wallet.list: PERMISSION_REQUIRED`, because the mock never approves permission requests. A production Client SHOULD store the secret in the operating system's credential store instead of a file (LOCAL §7).
 
-## 5. BROWSER example
+## 5. BROWSER examples
+
+### 5.1 Web page
 
 ```javascript
 const found = [];
@@ -84,6 +86,78 @@ const op = await provider.request({
 ```
 
 Call permission and signing requests from a click handler: an extension may refuse them without user activation (BROWSER §5.2). Rejections are `Error` objects with `name === "PwcError"` and a Core `code`.
+
+### 5.2 Browser extension over REMOTE
+
+An extension that offers desktop and phone wallets to web pages is a REMOTE Client, paired with each wallet as a delegator (BROWSER §7). The package `pwc-client-js` of this repository is such a Client in TypeScript, for Manifest V3 service workers, web pages and Node.js. Its file `examples/guide.ts` pairs once and performs the requests of each document in a delegated session of its own; a test runs it against the demo Provider of `pwc-provider`:
+
+```typescript
+import { Invitation, PwcError, resume, type Pairing, type Storage } from "../src/index.ts";
+
+/** The extension's own interface, the only place where pairing starts. */
+export type PairingScreen = {
+  showUri(uri: string): void; // as a QR code and as a link to copy
+  compare(sas: string): Promise<boolean>; // true if the User sees the same code in the wallet
+};
+
+/** The wallet's pairing: the one in `storage`, or a new one that the User confirms. */
+export async function connect(storage: Storage, relays: string[], screen: PairingScreen): Promise<Pairing> {
+  const { invitations, pairings } = await resume(storage); // the service worker may have been stopped at any point
+  if (pairings[0]) {
+    return pairings[0];
+  }
+  const invitation =
+    invitations[0] ?? (await Invitation.start(storage, { name: "Example Extension", relays, delegator: true }));
+  screen.showUri(invitation.uri);
+  const comparison = await invitation.answer();
+  return comparison.confirm(await screen.compare(comparison.sas));
+}
+
+/** The document that sent a request, as the browser reports it; never what the page claims. */
+export type Sender = { documentId: string; origin: string; private: boolean };
+
+/** Performs a document's request in the wallet, in the delegated session of that document. */
+export async function forward(
+  wallet: Pairing,
+  sessions: Map<string, string>, // documentId to delegateId
+  sender: Sender,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  const open = async () => {
+    const { origin, private: isPrivate } = sender;
+    const { delegateId } = await wallet.openDelegate({ kind: "web_origin", origin, private: isPrivate });
+    sessions.set(sender.documentId, delegateId);
+    return delegateId;
+  };
+  const known = wallet.delegates.find((d) => d.delegateId === sessions.get(sender.documentId));
+  try {
+    return await wallet.delegated(known?.delegateId ?? (await open()), method, params);
+  } catch (e) {
+    if (!(known && e instanceof PwcError && e.code === "UNAUTHENTICATED")) {
+      throw e;
+    }
+    // The wallet no longer knows the session, and the library has forgotten it: open another (REMOTE §6.2).
+    return wallet.delegated(await open(), method, params);
+  }
+}
+
+/** Ends the delegated session of a document that navigated, reloaded or was closed (BROWSER §5.1). */
+export async function documentEnded(wallet: Pairing, sessions: Map<string, string>, documentId: string) {
+  const delegateId = sessions.get(documentId);
+  sessions.delete(documentId);
+  if (wallet.delegates.some((d) => d.delegateId === delegateId)) {
+    await wallet.closeDelegate(delegateId!);
+  }
+}
+```
+
+- `storage` holds the transport key and the pairing, through the `get`, `set` and `delete` of the `Storage` interface. In an extension it is the IndexedDB of the extension's own origin, which content scripts, web pages and the User's other devices cannot read (BROWSER §7.3). The library saves each change there before it takes effect, so the browser may stop the service worker at any point.
+- `relays` holds the loopback relay `ws://127.0.0.1:27180` for a wallet on the same computer, and a public relay for a wallet on a phone (BROWSER §7.2).
+- `sender` comes from the `runtime.MessageSender` of the message that carried the request: its `documentId` and `origin`, and whether its tab is in private browsing (BROWSER §3.1). Keep `sessions` where a restarted service worker finds it.
+- Call `documentEnded` when a document navigates, reloads or is closed, and deliver the events of `pairing.onDelegatedEvent` to the document whose session's `delegateId` they carry (BROWSER §7.4).
+- A request the wallet does not answer within 30 seconds fails with `PROVIDER_UNAVAILABLE` and `retryable` true (REMOTE §8): tell the User to open the wallet; the page retries with the same `idempotency_key` (BROWSER §7.5).
+- With several wallets, `resume` returns every pairing of the storage, and the extension offers one Provider for each (BROWSER §7.6).
 
 ## 6. Amounts and fees
 
@@ -163,6 +237,7 @@ Branch on `code`, never on `message` (Core §10). Respect `retryable` when prese
 ### A.1 Changes from v0.1.0
 
 - §1: a browser extension reaches desktop and phone wallets over REMOTE as a delegator.
+- §5: split into §5.1, the web page, and §5.2, a browser extension over REMOTE with the example of `pwc-client-js`, which a test runs against the demo Provider.
 
 ---
 
