@@ -634,17 +634,22 @@ const comparison = await invitation.answer();     // the wallet's remote.paired 
 comparison.sas;                                   // 6 digits
 const pairing = await comparison.confirm(true);   // saved before it resolves; false discards the key
 
+pairing.id; pairing.clientId; pairing.sessionId; pairing.delegator; pairing.provider;   // { id, name, version }
 await pairing.request(method, params);            // any Core method; also pairing.getCapabilities() and the others by name
-pairing.onEvent(listener);
+const stop = pairing.onEvent(listener);           // pwc.event; stop() removes the listener
 await pairing.ping(); await pairing.updateRelays(relays); await pairing.unpair();
 
 const { delegateId, clientId, sessionId } = await pairing.openDelegate({ kind: "web_origin", origin, private: false });
 await pairing.delegated(delegateId, method, params);
 pairing.onDelegatedEvent(listener);               // (delegateId, event)
 await pairing.closeDelegate(delegateId);
+pairing.delegates;                                // the open delegated sessions: { delegateId, clientId, sessionId, principal }
 
+invitation.close(); pairing.close();              // stop without deleting, as when the process ends
 const { invitations, pairings } = await resume(storage);   // after the process was ended
 ```
+
+The Core methods by name: `getCapabilities`, `getSessionInfo`, `requestPermissions`, `getPermissions`, `revokePermissions`, `listWallets`, `listAccounts`, `getBalance`, `getReceiveAddress`, `createAddress`, `listAddresses`, `listUtxos`, `listTransactions`, `getTransaction`, `createPsbt`, `releaseReservation`, `signPsbt`, `combinePsbts`, `finalizePsbt`, `broadcastTransaction`, `signMessage`, `verifyMessage`, `getOperation` and `cancelOperation`, each with its `params` object.
 
 | Situation | Result |
 |---|---|
@@ -653,7 +658,13 @@ const { invitations, pairings } = await resume(storage);   // after the process 
 | No answer to the invitation in 10 minutes | `ClientError` `timeout` |
 | `confirm(false)` | `ClientError` `sas_mismatch`; nothing is kept |
 | `remote.paired` without `delegator: true` to a delegator invitation | `ClientError` `not_delegator`; `remote.unpair` is sent and nothing is kept |
-| A request from a pairing ended by `unpair()` or `session.expired` | `ClientError` `closed` |
+| A request from a pairing ended by `unpair()`, `session.expired` or `close()` | `ClientError` `closed` |
 | A relay URL that is neither `wss:` nor `ws:` to a loopback host | `ClientError` `invalid_relay` |
+| A name that is not a `Text`, `params` that are not an object, a request above the wallet's `max_message_bytes` | `ClientError` `invalid_argument` |
+| `openDelegate` on a pairing the wallet did not accept as a delegator | `ClientError` `not_delegator`; nothing is sent |
+| `UNAUTHENTICATED` from `delegated` or `closeDelegate` | That `PwcError`; the delegated session is forgotten |
+| A response of the wallet that does not have the defined form | `ClientError` `invalid_response` |
+| A JSON-RPC error other than a `PwcError` | `RpcError` with its `code` |
+| The storage fails | Its error; the step stops. A pairing that cannot save a message it received ends as by `close()` |
 
 Storage keys start with `pwc/`. Values are JSON text; a pairing's record holds its transport private key, which the extension keeps where BROWSER §7.3 says.

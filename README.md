@@ -16,6 +16,7 @@ Purity Wallet Connect is a family of specifications that lets applications use a
 | [`pwc-provider-java/`](pwc-provider-java/) | The Java Provider SDK: a JNI binding of `pwc-provider/` for Java host wallets, with a demo program |
 | [`pwc-client/`](pwc-client/) | A Rust Client library: Core v0.2.1 over LOCAL and REMOTE v0.1.0; see [`docs/api-contract.md`](docs/api-contract.md) |
 | [`pwc-client-ffi/`](pwc-client-ffi/) | Bindings of `pwc-client/` for other languages, generated with UniFFI; Python first |
+| [`pwc-client-js/`](pwc-client-js/) | A REMOTE Client in TypeScript, delegator pairings included, for web pages, Manifest V3 service workers (browser extensions) and Node.js; not published |
 
 ## Documents
 
@@ -62,6 +63,13 @@ cd pwc-provider-java && ./gradlew build
 ./gradlew run --args="--dir /tmp/pwc/run --approve auto"
 ```
 
+The JavaScript Client needs Node.js 22 or later. Its end-to-end tests run the Rust demo binary with its loopback relay, so that is built first:
+
+```text
+cd pwc-provider && cargo build --bin pwc-provider
+cd ../pwc-client-js && npm ci && npm run typecheck && npm test
+```
+
 The LOCAL runner, the mock Provider and the PSBT fixture checker are described in [`pwc-testkit/README.md`](pwc-testkit/README.md) and in PWC-CONFORMANCE-001 §4.
 
 ## Contributing and security
@@ -70,4 +78,4 @@ Changes are proposed and reviewed as described in PWC-GOVERNANCE-001 §4. Report
 
 ## License
 
-The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-client/` and `pwc-client-ffi/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).
+The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-client/`, `pwc-client-ffi/` and `pwc-client-js/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).

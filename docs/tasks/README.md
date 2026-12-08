@@ -116,9 +116,11 @@ The Python test is `pwc-client-ffi/tests/test_bindings.py`, run by `pwc-client-f
 
 Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE", §2.5. Milestone M34.
 
+The tests are in `pwc-client-js/test/`. R-12 end to end: a request repeated with its `idempotency_key` after a restart from the storage gives the Operation of the first. The end-to-end tests need the demo binary built in `pwc-provider/target/debug/`.
+
 | Task | Title | Tests covered | Status |
 |---|---|---|---|
-| [TASK-JS-001](TASK-JS-001.md) | Package scaffold, storage interface and cryptography | R-03; NIP-44 version 2 vectors | Planned |
-| [TASK-JS-002](TASK-JS-002.md) | Events, parts and relay connections | R-33 (Client side); REMOTE §5.2 to §5.6 (Client side) | Planned |
-| [TASK-JS-003](TASK-JS-003.md) | Invitation, pairing, requests, events and resume | R-01, R-02, R-04, R-13, R-16, R-17 | Planned |
-| [TASK-JS-004](TASK-JS-004.md) | Delegator operations, end to end against the Rust Provider, and CI | R-26; R-12 end to end | Planned |
+| [TASK-JS-001](TASK-JS-001.md) | Package scaffold, storage interface and cryptography | R-03; NIP-44 version 2 vectors | Done |
+| [TASK-JS-002](TASK-JS-002.md) | Events, parts and relay connections | R-33 (Client side); REMOTE §5.2 to §5.6 (Client side) | Done |
+| [TASK-JS-003](TASK-JS-003.md) | Invitation, pairing, requests, events and resume | R-01, R-02, R-04, R-13, R-16, R-17 | Done |
+| [TASK-JS-004](TASK-JS-004.md) | Delegator operations, end to end against the Rust Provider, and CI | R-26; R-12 end to end | Done |
