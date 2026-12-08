@@ -63,7 +63,7 @@ cd pwc-provider-java && ./gradlew build
 ./gradlew run --args="--dir /tmp/pwc/run --approve auto"
 ```
 
-The JavaScript Client needs Node.js 22 or later. Its end-to-end tests run the Rust demo binary with its loopback relay, so that is built first:
+The JavaScript Client needs Node.js 22 or later. Its end-to-end tests, and the example of PWC-CLIENT-GUIDE-001 §5.2, run against the Rust demo binary with its loopback relay, so that is built first:
 
 ```text
 cd pwc-provider && cargo build --bin pwc-provider
