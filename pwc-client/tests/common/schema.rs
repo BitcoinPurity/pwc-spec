@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 const BASE: &str = "https://purity-wallet-connect.invalid/schema/";
 const CORE_STRICT: &str = "pwc-core-0.2.1.strict.schema.json";
-const LOCAL: &str = "pwc-transport-local-0.1.0.schema.json";
+const LOCAL: &str = "pwc-transport-local-0.2.0.schema.json";
 
 fn load(name: &str) -> Value {
     let path = format!("{}/../pwc-schema/{name}", env!("CARGO_MANIFEST_DIR"));

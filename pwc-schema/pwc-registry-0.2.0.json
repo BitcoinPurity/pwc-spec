@@ -1,10 +1,10 @@
 {
-  "registry_version": "0.1.0",
+  "registry_version": "0.2.0",
   "covers": [
     "PWC-CORE-001 v0.2.1",
-    "PWC-TRANSPORT-LOCAL-001 v0.1.0",
-    "PWC-TRANSPORT-BROWSER-001 v0.1.0",
-    "PWC-TRANSPORT-REMOTE-001 v0.1.0",
+    "PWC-TRANSPORT-LOCAL-001 v0.2.0",
+    "PWC-TRANSPORT-BROWSER-001 v0.2.0",
+    "PWC-TRANSPORT-REMOTE-001 v0.2.0",
     "PWC-TRANSPORT-MOBILE-001 v0.1.0"
   ],
   "methods": [
@@ -231,7 +231,7 @@
       "idempotency_key": false,
       "pwc_core_read_v1": false,
       "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.2"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.2"
     },
     {
       "name": "local.pair",
@@ -240,7 +240,7 @@
       "idempotency_key": false,
       "pwc_core_read_v1": false,
       "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.3"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.3"
     },
     {
       "name": "local.authenticate",
@@ -249,7 +249,7 @@
       "idempotency_key": false,
       "pwc_core_read_v1": false,
       "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.4"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.4"
     },
     {
       "name": "local.unpair",
@@ -258,34 +258,7 @@
       "idempotency_key": false,
       "pwc_core_read_v1": false,
       "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.7"
-    },
-    {
-      "name": "local.openDelegate",
-      "scope": null,
-      "returns_operation": false,
-      "idempotency_key": false,
-      "pwc_core_read_v1": false,
-      "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8"
-    },
-    {
-      "name": "local.delegated",
-      "scope": null,
-      "returns_operation": false,
-      "idempotency_key": false,
-      "pwc_core_read_v1": false,
-      "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8"
-    },
-    {
-      "name": "local.closeDelegate",
-      "scope": null,
-      "returns_operation": false,
-      "idempotency_key": false,
-      "pwc_core_read_v1": false,
-      "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.7"
     },
     {
       "name": "remote.ping",
@@ -294,7 +267,7 @@
       "idempotency_key": false,
       "pwc_core_read_v1": false,
       "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §6"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.1"
     },
     {
       "name": "remote.updateRelays",
@@ -303,7 +276,7 @@
       "idempotency_key": false,
       "pwc_core_read_v1": false,
       "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §6"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.1"
     },
     {
       "name": "remote.unpair",
@@ -312,34 +285,61 @@
       "idempotency_key": false,
       "pwc_core_read_v1": false,
       "pwc_psbt_signer_v1": false,
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §6"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.1"
+    },
+    {
+      "name": "remote.openDelegate",
+      "scope": null,
+      "returns_operation": false,
+      "idempotency_key": false,
+      "pwc_core_read_v1": false,
+      "pwc_psbt_signer_v1": false,
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2"
+    },
+    {
+      "name": "remote.delegated",
+      "scope": null,
+      "returns_operation": false,
+      "idempotency_key": false,
+      "pwc_core_read_v1": false,
+      "pwc_psbt_signer_v1": false,
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2"
+    },
+    {
+      "name": "remote.closeDelegate",
+      "scope": null,
+      "returns_operation": false,
+      "idempotency_key": false,
+      "pwc_core_read_v1": false,
+      "pwc_psbt_signer_v1": false,
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2"
     }
   ],
   "notifications": [
     {
       "name": "pwc.event",
       "direction": "Provider to Client",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §8; PWC-TRANSPORT-REMOTE-001 v0.1.0 §5.3"
-    },
-    {
-      "name": "local.delegatedEvent",
-      "direction": "Provider to delegator",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.8"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §8; PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.3"
     },
     {
       "name": "remote.paired",
       "direction": "Provider to Client",
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.3"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.3"
     },
     {
       "name": "remote.pairingRejected",
       "direction": "Provider to Client",
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.2"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.2"
     },
     {
       "name": "remote.relaysChanged",
       "direction": "Provider to Client",
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §5.2"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.2"
+    },
+    {
+      "name": "remote.delegatedEvent",
+      "direction": "Provider to delegator",
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2"
     }
   ],
   "scopes": [
@@ -665,17 +665,17 @@
   "protocols": [
     {
       "name": "pwc-local/1",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0",
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0",
       "use": "Value of `local.hello` `protocols` and `protocol`"
     },
     {
       "name": "pwc-browser/1",
-      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.1.0",
+      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.2.0",
       "use": "Value of `PwcProviderInfo.protocol`"
     },
     {
       "name": "pwc-remote/1",
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0; used unchanged by PWC-TRANSPORT-MOBILE-001 v0.1.0",
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0; used unchanged by PWC-TRANSPORT-MOBILE-001 v0.1.0",
       "use": "Version `v=1` of the `pwc-remote:` pairing URI"
     }
   ],
@@ -712,57 +712,72 @@
     {
       "identifier": "JSON-RPC error code `1000`",
       "use": "Carries every `PwcError` in `error.data`",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §4.3"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §4.3"
     },
     {
       "identifier": "JSON-RPC error codes `-32700`, `-32600`",
       "use": "Parse error; invalid request",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §4.3"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §4.3"
     },
     {
       "identifier": "Endpoint directory `pwc`",
       "use": "Unix socket directory name under the platform base path",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §3.2"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §3.2"
     },
     {
       "identifier": "Pipe prefix `pwc-<sid>-`",
       "use": "Windows named pipe prefix",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §3.3"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §3.3"
     },
     {
       "identifier": "HMAC labels `PWC-LOCAL-1 client`, `PWC-LOCAL-1 provider`",
       "use": "Authentication proofs",
-      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §5.4"
+      "defined_in": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §5.4"
     },
     {
       "identifier": "DOM events `pwc:requestProvider`, `pwc:announceProvider`",
       "use": "Provider discovery",
-      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.1.0 §4.1"
+      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.2.0 §4.1"
     },
     {
       "identifier": "Event type `pwcevent`",
       "use": "Core events on the page interface",
-      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.1.0 §4.3"
+      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.2.0 §4.3"
     },
     {
       "identifier": "Error name `PwcError`",
       "use": "`name` of a rejected request's `Error`",
-      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.1.0 §4.2"
+      "defined_in": "PWC-TRANSPORT-BROWSER-001 v0.2.0 §4.2"
     },
     {
       "identifier": "URI scheme `pwc-remote`",
       "use": "Pairing URI",
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.1"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.1"
+    },
+    {
+      "identifier": "URI parameter `delegator`",
+      "use": "Asks for delegator pairing",
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.6"
     },
     {
       "identifier": "Nostr event kind `27180`",
       "use": "PWC messages (ephemeral; registration pending)",
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §5.1"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.1"
     },
     {
       "identifier": "Hash label `PWC-REMOTE-1 sas`",
       "use": "Short authentication string",
-      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.1.0 §4.4"
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §4.4"
+    },
+    {
+      "identifier": "Address `ws://127.0.0.1:27180`",
+      "use": "Default address of a loopback relay",
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §5.7"
+    },
+    {
+      "identifier": "Principal kind `web_origin`",
+      "use": "`DelegatePrincipal.kind` of a website",
+      "defined_in": "PWC-TRANSPORT-REMOTE-001 v0.2.0 §6.2"
     },
     {
       "identifier": "Link parameter `pwc_session`",

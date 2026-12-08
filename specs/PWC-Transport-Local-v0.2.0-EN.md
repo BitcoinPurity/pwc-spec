@@ -2,8 +2,8 @@
 ## Transport Profile LOCAL: Same-Computer Native Clients
 
 **Specification:** PWC-TRANSPORT-LOCAL-001  
-**Version:** 0.1.0 (review draft; not a deployed standard)  
-**Date:** 2026-11-21  
+**Version:** 0.2.0 (review draft; not a deployed standard)  
+**Date:** 2026-12-08  
 **Language:** English (normative draft)  
 **License:** CC BY 4.0  
 **Requires:** PWC-CORE-001 v0.2.1  
@@ -13,7 +13,7 @@
 
 ## 0. Decisions, status and interpretation
 
-### 0.1 Decisions adopted in v0.1.0
+### 0.1 Decisions adopted
 
 - The endpoint is an operating-system local socket: an `AF_UNIX` stream socket on macOS and Linux, a named pipe on Windows. The LOCAL endpoint is never exposed on a network socket, loopback TCP included.
 - Messages are JSON-RPC 2.0 objects, one per line.
@@ -21,7 +21,7 @@
 - One authenticated connection is one Core session. Grants and Operations belong to the `client_id` and survive reconnection.
 - Every Core error travels as a JSON-RPC error with code `1000` and the `PwcError` in `data`.
 - Events are pushed on the connection as `pwc.event` notifications, without replay.
-- A Client paired as a *delegator*, such as a browser bridge, can open delegated principals that act for websites, each with its own `client_id` and grants (§5.8).
+- Web pages reach a wallet through a browser extension, which uses PWC-TRANSPORT-BROWSER and PWC-TRANSPORT-REMOTE, not this profile. v0.2.0 removed the delegated principals of v0.1.0.
 
 The present version remains a **review draft**. Open questions are listed in Appendix A.
 
@@ -37,7 +37,7 @@ A *LOCAL Client* is a native process (a desktop application, a command-line tool
 
 ### 1.2 Not covered
 
-- Web pages and browser extensions. A browser cannot open the endpoints of §3, and a native bridge process that relays requests from web content MUST NOT forward them under its own LOCAL identity; it uses the delegated principals of §5.8, as PWC-TRANSPORT-BROWSER requires.
+- Web pages and browser extensions. A browser cannot open the endpoints of §3. An extension that relays web pages to a wallet does so as a REMOTE delegator (PWC-TRANSPORT-BROWSER §7). A native process MUST NOT relay requests from web content under its own LOCAL identity.
 - Processes running under another operating-system user, or on another computer.
 - Sandboxed applications that the operating system prevents from reaching the endpoint paths of §3 (Appendix A, LA-05).
 
@@ -170,11 +170,10 @@ type LocalHelloResult = {
   provider: { name: Text; version: Text };
   max_frame_bytes: PositiveInteger;
   server_nonce: Hex;                                  // 32 random bytes
-  delegation: boolean;                                // true if §5.8 is implemented
 };
 ```
 
-This document defines the protocol `pwc-local/1`. If the Client lists no protocol the Provider supports, the Provider answers with `UNSUPPORTED_OPERATION` and closes the connection. A Provider MUST generate `server_nonce` with a cryptographically secure random generator and MUST NOT reuse it. A connection accepts `local.hello` only once.
+This document defines the protocol `pwc-local/1`. If the Client lists no protocol the Provider supports, the Provider answers with `UNSUPPORTED_OPERATION` and closes the connection. A Provider MUST generate `server_nonce` with a cryptographically secure random generator and MUST NOT reuse it. A connection accepts `local.hello` only once. A Client ignores the member `delegation` that a Provider of v0.1.0 sends (Core §3.1).
 
 ### 5.3 Pairing: `local.pair`
 
@@ -185,7 +184,6 @@ type LocalPairParams = {
   client_name: Text;                // claimed application name, untrusted (§6)
   client_description?: Text;
   pairing_code: string;             // 6 decimal digits
-  delegator?: boolean;              // request delegator pairing, §5.8; omitted: false
 };
 type LocalPairResult = {
   client_id: Id;
@@ -208,7 +206,7 @@ The User compares the code with the one the Client displays and approves or refu
 
 If the connection closes while the prompt is open, the Provider MUST withdraw the prompt and create no credential.
 
-A request with `delegator: true` follows §5.8. Pairing grants no scope. After pairing, the Client requests scopes with `session.requestPermissions` (Core §8.1). Pairing prompts are approval prompts under Core §12, item 13: a Provider MUST rate-limit them per peer and MUST NOT show more than one pairing prompt per connection. Requests over the limit fail with `RATE_LIMITED`.
+Pairing grants no scope. After pairing, the Client requests scopes with `session.requestPermissions` (Core §8.1). Pairing prompts are approval prompts under Core §12, item 13: a Provider MUST rate-limit them per peer and MUST NOT show more than one pairing prompt per connection. Requests over the limit fail with `RATE_LIMITED`.
 
 ### 5.4 Authentication: `local.authenticate`
 
@@ -278,41 +276,6 @@ The Provider deletes the Client's credential and revokes all of its grants with 
 
 The Provider MUST let the User list paired Clients and unpair any of them. The list shows the claimed name, the pairing date, the last connection time and the recorded peer information. Unpairing from the Provider's interface has the same effect as `local.unpair`.
 
-### 5.8 Delegated principals (optional)
-
-A *delegator* is a paired Client that relays requests on behalf of other principals: in this version, websites reached through a browser bridge (PWC-TRANSPORT-BROWSER §7). A Provider that implements this section announces `delegation: true` in `local.hello`.
-
-**Delegator pairing.** A Client requests it with `delegator: true` in `local.pair`. The pairing prompt MUST state that the application will act on behalf of websites, that the Provider will trust the website identities it reports, and that each website still needs its own permission. A Provider that does not implement this section, or whose User declines delegator pairing, fails the request with `UNSUPPORTED_OPERATION` or `USER_REJECTED` respectively.
-
-**Delegated principals.** On an authenticated connection of a delegator, the following methods are available; on any other connection they fail with `UNSUPPORTED_OPERATION`.
-
-```typescript
-type DelegatePrincipal = {
-  kind: "web_origin";
-  origin: string;                   // serialized origin, e.g. "https://app.example"
-  private: boolean;                 // true for a private-browsing context
-};
-type LocalOpenDelegateParams = { principal: DelegatePrincipal };
-type LocalOpenDelegateResult = { delegate_id: Id; client_id: Id; session_id: Id };
-type LocalDelegatedParams = { delegate_id: Id; method: string; params: object };
-type LocalCloseDelegateParams = { delegate_id: Id };
-type LocalCloseDelegateResult = { closed: true };
-type LocalDelegatedEvent = { delegate_id: Id; event: PwcEvent };   // notification params
-```
-
-The following rules apply:
-
-- `local.openDelegate` opens a delegated session for one principal. For `private: false` the Provider maps the pair (delegator `client_id`, `origin`) to a stable delegated `client_id`, created on first use. For `private: true` it creates a new `client_id` that is deleted, with its grants, when the delegated session ends.
-- `origin` MUST be the serialization of an `https` origin, or of an `http` origin whose host is `localhost` or a loopback address; anything else fails with `INVALID_ARGUMENT`.
-- `local.delegated` performs one Core method as the delegated principal. Its response carries the inner result, or the inner `PwcError` as in §4.3. The inner request is evaluated with the order of checks of Core §8 for the delegated `client_id`, and its grants, Operations, idempotency records and rate limits belong to that `client_id`. An inner `method` beginning with `local.` fails with `INVALID_ARGUMENT`.
-- Events for a delegated session are sent as `local.delegatedEvent` notifications, under the rules of §8 applied to the delegated `client_id`.
-- `local.closeDelegate` ends one delegated session. Closing the connection ends all delegated sessions opened on it.
-- A Provider MAY limit delegated sessions per connection and refuses further ones with `RATE_LIMITED`.
-- Every prompt for a delegated principal MUST show its `origin` as the requester and the delegator's claimed name and peer information (§6) as the path through which the request came.
-- The Provider's list of paired Clients (§5.7) MUST show each delegator's delegated origins and let the User revoke them one by one. Unpairing a delegator deletes all of its delegated principals and their grants.
-
-*Informative:* a delegator can claim any origin, so delegator pairing is a high-trust decision. This is why the pairing prompt has to say so explicitly.
-
 ## 6. Client identity and display
 
 `client_name` and `client_description` are claims made by the Client and are untrusted display text (Core §2, §3.5). The following rules apply:
@@ -354,7 +317,6 @@ A Client without `events:read` learns of state changes by polling `operation.get
 | Authenticated, confidential, replay-resistant binding (Core §12, item 9) | Authenticated: §5.3, §5.4. Confidential: endpoint access control and peer check, §3. Replay-resistant: fresh nonces, §5.4 |
 | Resource limits (Core §12, item 11) | §4.1, §5.1, §5.3, §5.5, §8 |
 | Prompt flooding (Core §12, item 13) | §5.3 |
-| Web origins as principals behind a native bridge | §5.8 |
 
 ## 10. Security considerations
 
@@ -398,12 +360,8 @@ These tests supplement Core §13 for Providers and Clients claiming this profile
 | L-26 | Stale socket file versus running instance | Stale file replaced; running instance's file untouched |
 | L-27 | Pairing prompt | Claimed name marked as unverified; operating-system peer information shown where available |
 | L-28 | Network interfaces | No LOCAL listener on any TCP or UDP socket |
-| L-29 | `local.openDelegate` on a connection of a non-delegator | `UNSUPPORTED_OPERATION` |
-| L-30 | Same origin opened twice with `private: false` | Same delegated `client_id` both times |
-| L-31 | Delegated session with `private: true` closed | Its `client_id` and grants deleted |
-| L-32 | `local.delegated` with an inner `local.*` method | `INVALID_ARGUMENT` |
-| L-33 | `local.openDelegate` with a `file:` or plain-`http` remote origin | `INVALID_ARGUMENT` |
-| L-34 | Grant made for one delegated origin | Not usable by another origin or by the delegator itself |
+
+The numbers L-29 to L-34, the delegation tests of v0.1.0, are not reused.
 
 ## 12. Informative examples
 
@@ -413,7 +371,7 @@ Frames are shown one per line. Values in angle brackets are placeholders.
 
 ```text
 C→P {"jsonrpc":"2.0","id":1,"method":"local.hello","params":{"protocols":["pwc-local/1"]}}
-P→C {"jsonrpc":"2.0","id":1,"result":{"protocol":"pwc-local/1","pwc_version":"0.2.1","provider_id":"puritywallet","provider":{"name":"PurityWallet","version":"1.1.1"},"max_frame_bytes":8388608,"server_nonce":"<64 hex>","delegation":true}}
+P→C {"jsonrpc":"2.0","id":1,"result":{"protocol":"pwc-local/1","pwc_version":"0.2.1","provider_id":"puritywallet","provider":{"name":"PurityWallet","version":"1.1.1"},"max_frame_bytes":8388608,"server_nonce":"<64 hex>"}}
 C→P {"jsonrpc":"2.0","id":2,"method":"local.pair","params":{"client_name":"Example Trader","pairing_code":"482913"}}
       … the User compares 482913 in both windows and approves …
 P→C {"jsonrpc":"2.0","id":2,"result":{"client_id":"cl-7Qm2xA","client_secret":"<64 hex>","session_id":"ss-91"}}
@@ -468,8 +426,14 @@ P→C {"jsonrpc":"2.0","method":"pwc.event","params":{"event_id":"ev-301","event
 | LA-03 | Binding a pairing to an executable identity | Recording and warning only (§6); no enforcement |
 | LA-04 | Combined pairing and permission prompt | Not defined; pairing and `session.requestPermissions` are separate prompts |
 | LA-05 | Sandboxed Clients (macOS App Sandbox, Flatpak, Snap) | Not covered; they may be unable to reach the endpoint directory |
-| LA-06 | Delegated principal kinds | Only `web_origin`; other kinds may be added by later profiles |
+
+## Appendix B. Change history
+
+### B.1 Changes from v0.1.0
+
+- **Delegation removed:** browser extensions reach wallets as REMOTE delegators (PWC-TRANSPORT-REMOTE §4.6, §6.2; PWC-TRANSPORT-BROWSER §7), so this profile no longer defines delegated principals. Removed section 5.8 with its three `local.*` methods and its notification, the member `delegation` of `local.hello`, the parameter `delegator` of `local.pair`, the mapping row for web origins, tests L-29 to L-34 and open question LA-06. A Client ignores `delegation` from a Provider of v0.1.0.
+- **Scope:** §1.2 states that a native process MUST NOT relay web content under its own LOCAL identity, and points extensions to PWC-TRANSPORT-BROWSER §7.
 
 ---
 
-**End of PWC-TRANSPORT-LOCAL-001 v0.1.0 English review draft.**
+**End of PWC-TRANSPORT-LOCAL-001 v0.2.0 English review draft.**

@@ -18,29 +18,29 @@ Purity Wallet Connect is a family of specifications that lets applications use a
 
 ## Documents
 
-Start with the [Overview](specs/PWC-Overview-v0.1.0-EN.md), which explains how the documents depend on each other and which ones each kind of product implements.
+Start with the [Overview](specs/PWC-Overview-v0.2.0-EN.md), which explains how the documents depend on each other and which ones each kind of product implements.
 
 | Document | Version | Purpose |
 |---|---|---|
 | [PWC-CORE-001](specs/PWC-Core-v0.2.1-EN.md) | 0.2.1 | Data types, methods, permissions, Operations, errors and events, independent of any platform |
-| [PWC-TRANSPORT-LOCAL-001](specs/PWC-Transport-Local-v0.1.0-EN.md) | 0.1.0 | Native applications on the same computer |
-| [PWC-TRANSPORT-BROWSER-001](specs/PWC-Transport-Browser-v0.1.0-EN.md) | 0.1.0 | Web pages through a browser extension |
-| [PWC-TRANSPORT-REMOTE-001](specs/PWC-Transport-Remote-v0.1.0-EN.md) | 0.1.0 | Different devices over Nostr relays |
+| [PWC-TRANSPORT-LOCAL-001](specs/PWC-Transport-Local-v0.2.0-EN.md) | 0.2.0 | Native applications on the same computer |
+| [PWC-TRANSPORT-BROWSER-001](specs/PWC-Transport-Browser-v0.2.0-EN.md) | 0.2.0 | Web pages through a browser extension |
+| [PWC-TRANSPORT-REMOTE-001](specs/PWC-Transport-Remote-v0.2.0-EN.md) | 0.2.0 | Different devices over Nostr relays |
 | [PWC-TRANSPORT-MOBILE-001](specs/PWC-Transport-Mobile-v0.1.0-EN.md) | 0.1.0 | Applications on the same phone |
-| [PWC-CONFORMANCE-001](specs/PWC-Conformance-v0.1.0-EN.md) | 0.1.0 | Conformance classes, test kit and report format |
-| [PWC-REGISTRY-001](specs/PWC-Registry-v0.1.0-EN.md) | 0.1.0 | Every name and identifier the family defines |
+| [PWC-CONFORMANCE-001](specs/PWC-Conformance-v0.2.0-EN.md) | 0.2.0 | Conformance classes, test kit and report format |
+| [PWC-REGISTRY-001](specs/PWC-Registry-v0.2.0-EN.md) | 0.2.0 | Every name and identifier the family defines |
 | [PWC-GOVERNANCE-001](specs/PWC-Governance-v0.1.0-EN.md) | 0.1.0 | License, roles, change process, security reports |
-| [PWC-SECURITY-001](specs/PWC-Security-v0.1.0-EN.md) | 0.1.0 | Threat model and audit checklist (informative) |
-| [PWC-UX-001](specs/PWC-UX-Guidelines-v0.1.0-EN.md) | 0.1.0 | Approval interface guidelines (informative) |
-| [PWC-CLIENT-GUIDE-001](specs/PWC-Client-Guide-v0.1.0-EN.md) | 0.1.0 | Building a Client (informative) |
-| [PWC-OVERVIEW-001](specs/PWC-Overview-v0.1.0-EN.md) | 0.1.0 | Map of the family (informative) |
+| [PWC-SECURITY-001](specs/PWC-Security-v0.2.0-EN.md) | 0.2.0 | Threat model and audit checklist (informative) |
+| [PWC-UX-001](specs/PWC-UX-Guidelines-v0.1.1-EN.md) | 0.1.1 | Approval interface guidelines (informative) |
+| [PWC-CLIENT-GUIDE-001](specs/PWC-Client-Guide-v0.2.0-EN.md) | 0.2.0 | Building a Client (informative) |
+| [PWC-OVERVIEW-001](specs/PWC-Overview-v0.2.0-EN.md) | 0.2.0 | Map of the family (informative) |
 
 ## Running the checks
 
 Python 3.10 or later. The schema check needs the `jsonschema` and `referencing` packages.
 
 ```text
-python3 pwc-schema/check_schema.py specs/PWC-Core-v0.2.1-EN.md specs/PWC-Transport-Local-v0.1.0-EN.md specs/PWC-Transport-Remote-v0.1.0-EN.md
+python3 pwc-schema/check_schema.py specs/PWC-Core-v0.2.1-EN.md specs/PWC-Transport-Local-v0.2.0-EN.md specs/PWC-Transport-Remote-v0.2.0-EN.md
 python3 pwc-testkit/run_vectors.py
 python3 pwc-testkit/check_family.py specs
 ```

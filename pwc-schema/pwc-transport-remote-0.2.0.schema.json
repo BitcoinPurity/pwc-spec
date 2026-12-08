@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://purity-wallet-connect.invalid/schema/pwc-transport-remote-0.1.0.schema.json",
-  "title": "PWC Transport Profile REMOTE v0.1.0",
-  "description": "Nostr event envelope, decrypted plaintexts and remote.* methods of PWC-TRANSPORT-REMOTE-001 v0.1.0. Requires the Core and LOCAL schemas to be registered with the validator.",
+  "$id": "https://purity-wallet-connect.invalid/schema/pwc-transport-remote-0.2.0.schema.json",
+  "title": "PWC Transport Profile REMOTE v0.2.0",
+  "description": "Nostr event envelope, decrypted plaintexts and remote.* methods of PWC-TRANSPORT-REMOTE-001 v0.2.0, delegated principals included. Requires the Core and LOCAL schemas to be registered with the validator.",
   "x-pwc-methods": {
     "remote.ping": {
       "params": {
@@ -27,6 +27,30 @@
       "result": {
         "$ref": "#/$defs/remote.unpair.result"
       }
+    },
+    "remote.openDelegate": {
+      "params": {
+        "$ref": "#/$defs/remote.openDelegate.params"
+      },
+      "result": {
+        "$ref": "#/$defs/remote.openDelegate.result"
+      }
+    },
+    "remote.delegated": {
+      "params": {
+        "$ref": "#/$defs/remote.delegated.params"
+      },
+      "result": {
+        "$ref": "#/$defs/remote.delegated.result"
+      }
+    },
+    "remote.closeDelegate": {
+      "params": {
+        "$ref": "#/$defs/remote.closeDelegate.params"
+      },
+      "result": {
+        "$ref": "#/$defs/remote.closeDelegate.result"
+      }
     }
   },
   "$defs": {
@@ -34,9 +58,9 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
-    "WssUrl": {
+    "RelayUrl": {
       "type": "string",
-      "pattern": "^wss://[^\\s]+$"
+      "pattern": "^(wss://[^\\s]+|ws://(localhost|127(\\.[0-9]{1,3}){3}|\\[::1\\])(:[0-9]{1,5})?(/[^\\s]*)?)$"
     },
     "NostrEvent": {
       "type": "object",
@@ -167,8 +191,7 @@
         "relays": {
           "type": "array",
           "items": {
-            "type": "string",
-            "pattern": "^wss://[^\\s]+$"
+            "$ref": "#/$defs/RelayUrl"
           },
           "minItems": 1,
           "uniqueItems": true
@@ -181,6 +204,9 @@
         "wake_url": {
           "type": "string",
           "minLength": 1
+        },
+        "delegator": {
+          "const": true
         }
       },
       "required": [
@@ -194,10 +220,30 @@
         "session_id"
       ]
     },
+    "DelegatePrincipal": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "web_origin"
+        },
+        "origin": {
+          "type": "string",
+          "pattern": "^(https://[^/?#\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?)$"
+        },
+        "private": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "origin",
+        "private"
+      ]
+    },
     "Notification": {
       "oneOf": [
         {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.1.0.schema.json#/$defs/EventNotification"
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.2.0.schema.json#/$defs/EventNotification"
         },
         {
           "type": "object",
@@ -263,8 +309,7 @@
                 "relays": {
                   "type": "array",
                   "items": {
-                    "type": "string",
-                    "pattern": "^wss://[^\\s]+$"
+                    "$ref": "#/$defs/RelayUrl"
                   },
                   "minItems": 1,
                   "uniqueItems": true
@@ -281,19 +326,51 @@
             "params"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "remote.delegatedEvent"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "delegate_id": {
+                  "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
+                },
+                "event": {
+                  "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/PwcEvent"
+                }
+              },
+              "required": [
+                "delegate_id",
+                "event"
+              ]
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "Plaintext": {
       "oneOf": [
         {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.1.0.schema.json#/$defs/Request"
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.2.0.schema.json#/$defs/Request"
         },
         {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.1.0.schema.json#/$defs/SuccessResponse"
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.2.0.schema.json#/$defs/SuccessResponse"
         },
         {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.1.0.schema.json#/$defs/ErrorResponse"
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.2.0.schema.json#/$defs/ErrorResponse"
         },
         {
           "$ref": "#/$defs/Notification"
@@ -319,8 +396,7 @@
         "relays": {
           "type": "array",
           "items": {
-            "type": "string",
-            "pattern": "^wss://[^\\s]+$"
+            "$ref": "#/$defs/RelayUrl"
           },
           "minItems": 1,
           "uniqueItems": true
@@ -349,6 +425,89 @@
       },
       "required": [
         "unpaired"
+      ]
+    },
+    "remote.openDelegate.params": {
+      "type": "object",
+      "properties": {
+        "principal": {
+          "$ref": "#/$defs/DelegatePrincipal"
+        }
+      },
+      "required": [
+        "principal"
+      ]
+    },
+    "remote.openDelegate.result": {
+      "type": "object",
+      "properties": {
+        "delegate_id": {
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
+        },
+        "client_id": {
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
+        },
+        "session_id": {
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
+        }
+      },
+      "required": [
+        "client_id",
+        "delegate_id",
+        "session_id"
+      ]
+    },
+    "remote.delegated.params": {
+      "type": "object",
+      "properties": {
+        "delegate_id": {
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
+        },
+        "method": {
+          "allOf": [
+            {
+              "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/MethodName"
+            },
+            {
+              "not": {
+                "pattern": "^(local|remote)\\."
+              }
+            }
+          ]
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "delegate_id",
+        "method",
+        "params"
+      ]
+    },
+    "remote.delegated.result": {
+      "type": "object"
+    },
+    "remote.closeDelegate.params": {
+      "type": "object",
+      "properties": {
+        "delegate_id": {
+          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
+        }
+      },
+      "required": [
+        "delegate_id"
+      ]
+    },
+    "remote.closeDelegate.result": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "const": true
+        }
+      },
+      "required": [
+        "closed"
       ]
     }
   }

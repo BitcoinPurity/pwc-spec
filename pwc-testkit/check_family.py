@@ -14,17 +14,17 @@ HERE = pathlib.Path(__file__).resolve().parent
 docs = {p.name: p.read_text(encoding="utf-8") for p in sorted(root.glob("PWC-*.md"))}
 ALIAS = {
     "Core": "PWC-Core-v0.2.1-EN.md", "PWC-CORE-001": "PWC-Core-v0.2.1-EN.md",
-    "LOCAL": "PWC-Transport-Local-v0.1.0-EN.md", "PWC-TRANSPORT-LOCAL-001": "PWC-Transport-Local-v0.1.0-EN.md",
-    "BROWSER": "PWC-Transport-Browser-v0.1.0-EN.md", "PWC-TRANSPORT-BROWSER-001": "PWC-Transport-Browser-v0.1.0-EN.md",
-    "REMOTE": "PWC-Transport-Remote-v0.1.0-EN.md", "PWC-TRANSPORT-REMOTE-001": "PWC-Transport-Remote-v0.1.0-EN.md",
+    "LOCAL": "PWC-Transport-Local-v0.2.0-EN.md", "PWC-TRANSPORT-LOCAL-001": "PWC-Transport-Local-v0.2.0-EN.md",
+    "BROWSER": "PWC-Transport-Browser-v0.2.0-EN.md", "PWC-TRANSPORT-BROWSER-001": "PWC-Transport-Browser-v0.2.0-EN.md",
+    "REMOTE": "PWC-Transport-Remote-v0.2.0-EN.md", "PWC-TRANSPORT-REMOTE-001": "PWC-Transport-Remote-v0.2.0-EN.md",
     "MOBILE": "PWC-Transport-Mobile-v0.1.0-EN.md", "PWC-TRANSPORT-MOBILE-001": "PWC-Transport-Mobile-v0.1.0-EN.md",
-    "PWC-CONFORMANCE-001": "PWC-Conformance-v0.1.0-EN.md", "PWC-REGISTRY-001": "PWC-Registry-v0.1.0-EN.md",
-    "PWC-GOVERNANCE-001": "PWC-Governance-v0.1.0-EN.md", "PWC-SECURITY-001": "PWC-Security-v0.1.0-EN.md",
-    "PWC-UX-001": "PWC-UX-Guidelines-v0.1.0-EN.md", "PWC-CLIENT-GUIDE-001": "PWC-Client-Guide-v0.1.0-EN.md",
-    "PWC-OVERVIEW-001": "PWC-Overview-v0.1.0-EN.md",
+    "PWC-CONFORMANCE-001": "PWC-Conformance-v0.2.0-EN.md", "PWC-REGISTRY-001": "PWC-Registry-v0.2.0-EN.md",
+    "PWC-GOVERNANCE-001": "PWC-Governance-v0.1.0-EN.md", "PWC-SECURITY-001": "PWC-Security-v0.2.0-EN.md",
+    "PWC-UX-001": "PWC-UX-Guidelines-v0.1.1-EN.md", "PWC-CLIENT-GUIDE-001": "PWC-Client-Guide-v0.2.0-EN.md",
+    "PWC-OVERVIEW-001": "PWC-Overview-v0.2.0-EN.md",
 }
-INFORMATIVE = {"PWC-Security-v0.1.0-EN.md", "PWC-UX-Guidelines-v0.1.0-EN.md", "PWC-Client-Guide-v0.1.0-EN.md",
-               "PWC-Overview-v0.1.0-EN.md"}
+INFORMATIVE = {"PWC-Security-v0.2.0-EN.md", "PWC-UX-Guidelines-v0.1.1-EN.md", "PWC-Client-Guide-v0.2.0-EN.md",
+               "PWC-Overview-v0.2.0-EN.md"}
 problems = []
 missing_docs = set(ALIAS.values()) - set(docs)
 if missing_docs:
@@ -63,7 +63,7 @@ for name, text in docs.items():
         if m.group(4) and target == "PWC-Core-v0.2.1-EN.md" and not 1 <= int(m.group(4)) <= core_items:
             problems.append(f"{name}: Core §12 item {m.group(4)} does not exist")
 
-registry = json.loads((HERE.parent / "pwc-schema" / "pwc-registry-0.1.0.json").read_text(encoding="utf-8"))
+registry = json.loads((HERE.parent / "pwc-schema" / "pwc-registry-0.2.0.json").read_text(encoding="utf-8"))
 known = ({m["name"] for m in registry["methods"]} | {n["name"] for n in registry["notifications"]}
          | {e["event_type"] for e in registry["events"]})
 codes = {e["code"] for e in registry["errors"]}
@@ -83,13 +83,13 @@ tests = {}
 for name, text in docs.items():
     for tid in re.findall(r"^\| ([CLBRM]-\d{2}) \|", text, re.M):
         tests.setdefault(tid, name)
-conf = docs["PWC-Conformance-v0.1.0-EN.md"]
+conf = docs["PWC-Conformance-v0.2.0-EN.md"]
 for a, b in re.findall(r"\b([CLBRM]-\d{2}) to \1?([CLBRM]-\d{2})", conf):
     pass
 for tid in set(re.findall(r"\b([CLBRM]-\d{2})\b", conf)):
     if tid not in tests:
         problems.append(f"Conformance cites {tid}, which no document defines")
-for tid in set(re.findall(r"\b([CLBRM]-\d{2})\b", docs["PWC-Security-v0.1.0-EN.md"])):
+for tid in set(re.findall(r"\b([CLBRM]-\d{2})\b", docs["PWC-Security-v0.2.0-EN.md"])):
     if tid not in tests:
         problems.append(f"Security cites {tid}, which no document defines")
 

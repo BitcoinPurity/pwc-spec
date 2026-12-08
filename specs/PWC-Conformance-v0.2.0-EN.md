@@ -2,11 +2,11 @@
 ## Conformance Classes, Test Kit and Reporting
 
 **Specification:** PWC-CONFORMANCE-001  
-**Version:** 0.1.0 (review draft)  
-**Date:** 2026-11-21  
+**Version:** 0.2.0 (review draft)  
+**Date:** 2026-12-08  
 **Language:** English (normative draft)  
 **License:** CC BY 4.0  
-**Covers:** PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001, -REMOTE-001 and -MOBILE-001 v0.1.0  
+**Covers:** PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001 and -REMOTE-001 v0.2.0; PWC-TRANSPORT-MOBILE-001 v0.1.0  
 **Status:** Proposed specification
 
 > **Scope rule:** This document defines what an implementation claims when it says it conforms to PWC, which tests back each claim, the test kit that runs or supports them, and the report that records the outcome. The tests themselves are defined in the specifications they belong to; this document only groups them, adds executable vectors and fixes the reporting format.
@@ -31,12 +31,14 @@ A conformance claim MUST name the class or classes, the exact versions of the sp
 | **P-CORE** | Any Provider | Core, profile `pwc-core-read-v1` | C-01 to C-64, each as applicable to the advertised methods and features |
 | **P-SIGNER** | Provider with signing accounts | Core, profile `pwc-psbt-signer-v1` | P-CORE, with every signing test applicable |
 | **P-LOCAL** | LOCAL Provider | LOCAL | P-CORE; L-01 to L-12, L-14 to L-28 |
-| **P-LOCAL-DELEGATION** | LOCAL Provider with delegation | LOCAL §5.8 | P-LOCAL; L-29 to L-34 |
 | **C-LOCAL** | LOCAL Client | LOCAL | L-12, L-13; the directory check of LOCAL §3.2; the server check of LOCAL §3.3 on Windows |
 | **X-BROWSER** | Browser extension in extension mode | BROWSER | P-CORE; B-01 to B-13, B-17, B-18 |
-| **X-BRIDGE** | Browser extension and bridge host in bridge mode | BROWSER §7, LOCAL | B-01 to B-18; the bridge host also meets C-LOCAL |
-| **P-REMOTE** | REMOTE Provider | REMOTE | P-CORE; R-03, R-05 to R-12, R-14, R-15, R-18 |
-| **C-REMOTE** | REMOTE Client | REMOTE | R-01 to R-13, R-15 to R-17, each as it applies to the Client side |
+| **X-BRIDGE** | Browser extension in bridge mode | BROWSER §7, REMOTE | B-01 to B-15, B-17 to B-21; the extension also meets C-REMOTE-DELEGATION |
+| **P-REMOTE** | REMOTE Provider | REMOTE | P-CORE; R-03, R-05 to R-12, R-14, R-15, R-18, R-33 |
+| **P-REMOTE-DELEGATION** | REMOTE Provider with delegated principals | REMOTE §4.6, §6.2 | P-REMOTE; R-19 to R-25, R-27 to R-32 |
+| **P-LOOPBACK-RELAY** | REMOTE Provider that runs a loopback relay | REMOTE §5.7 | P-REMOTE; R-34 to R-38 |
+| **C-REMOTE** | REMOTE Client | REMOTE | R-01 to R-13, R-15 to R-17, R-33, each as it applies to the Client side |
+| **C-REMOTE-DELEGATION** | REMOTE Client paired as a delegator | REMOTE §4.6, §6.2 | C-REMOTE; R-26 |
 | **P-MOBILE** | MOBILE Provider | MOBILE, REMOTE | P-REMOTE; M-03, M-04, M-07 to M-10 |
 | **C-MOBILE** | MOBILE Client | MOBILE, REMOTE | C-REMOTE; M-01 to M-03, M-05, M-06 |
 
@@ -48,10 +50,10 @@ The kit is distributed with the specifications. Paths are relative to the root o
 |---|---|
 | `pwc-schema/pwc-core-0.2.1.schema.json` | Core types and method parameters and results; unknown members allowed |
 | `pwc-schema/pwc-core-0.2.1.strict.schema.json` | The same, rejecting unknown members; for testing Provider output (C-28) |
-| `pwc-schema/pwc-transport-local-0.1.0.schema.json` | LOCAL frames and `local.*` methods |
-| `pwc-schema/pwc-transport-browser-0.1.0.schema.json` | BROWSER provider info, request arguments, rejection errors |
-| `pwc-schema/pwc-transport-remote-0.1.0.schema.json` | REMOTE events, plaintexts and `remote.*` methods |
-| `pwc-schema/pwc-registry-0.1.0.json` | Machine-readable registry (PWC-REGISTRY-001) |
+| `pwc-schema/pwc-transport-local-0.2.0.schema.json` | LOCAL frames and `local.*` methods |
+| `pwc-schema/pwc-transport-browser-0.2.0.schema.json` | BROWSER provider info, request arguments, rejection errors |
+| `pwc-schema/pwc-transport-remote-0.2.0.schema.json` | REMOTE events, plaintexts and `remote.*` methods, delegated principals included |
+| `pwc-schema/pwc-registry-0.2.0.json` | Machine-readable registry (PWC-REGISTRY-001) |
 | `pwc-schema/gen_schema.py`, `gen_registry.py` | Generators of the files above |
 | `pwc-schema/check_schema.py` | Validates the schemas against every example in the specifications and the type vectors |
 | `pwc-testkit/vectors/types.json` | Valid and invalid values per semantic type |
@@ -67,7 +69,7 @@ The kit is distributed with the specifications. Paths are relative to the root o
 ## 4. Running the kit
 
 ```text
-python3 pwc-schema/check_schema.py specs/PWC-Core-v0.2.1-EN.md specs/PWC-Transport-Local-v0.1.0-EN.md specs/PWC-Transport-Remote-v0.1.0-EN.md
+python3 pwc-schema/check_schema.py specs/PWC-Core-v0.2.1-EN.md specs/PWC-Transport-Local-v0.2.0-EN.md specs/PWC-Transport-Remote-v0.2.0-EN.md
 python3 pwc-testkit/run_vectors.py
 python3 pwc-testkit/check_psbt_fixtures.py <path-to-embit/src>
 python3 pwc-testkit/local_runner.py --socket <endpoint> --pair [--allow-destructive] --report report.json
@@ -109,7 +111,7 @@ A report is a JSON object:
 
 ```json
 {
-  "suite": "PWC-TRANSPORT-LOCAL-001 v0.1.0 §11",
+  "suite": "PWC-TRANSPORT-LOCAL-001 v0.2.0 §11",
   "runner": "local_runner.py 0.1.0",
   "implementation": {"name": "PurityWallet", "version": "1.2.0"},
   "classes": ["P-CORE", "P-LOCAL"],
@@ -142,11 +144,18 @@ A report supporting a claim MUST contain no `skip` or `manual` outcomes: every s
 
 ## 8. References
 
-- PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001, -REMOTE-001 and -MOBILE-001 v0.1.0
-- PWC-REGISTRY-001, PWC-GOVERNANCE-001 v0.1.0
+- PWC-CORE-001 v0.2.1; PWC-TRANSPORT-LOCAL-001, -BROWSER-001 and -REMOTE-001 v0.2.0; PWC-TRANSPORT-MOBILE-001 v0.1.0
+- PWC-REGISTRY-001 v0.2.0, PWC-GOVERNANCE-001 v0.1.0
 - JSON Schema 2020-12: https://json-schema.org/draft/2020-12
 - embit: https://github.com/diybitcoinhardware/embit
 
+## Appendix A. Change history
+
+### A.1 Changes from v0.1.0
+
+- **Classes:** added P-REMOTE-DELEGATION, P-LOOPBACK-RELAY and C-REMOTE-DELEGATION; P-REMOTE and C-REMOTE include R-33; X-BRIDGE is an extension that is a REMOTE delegator Client, without a bridge host; removed P-LOCAL-DELEGATION, whose tests LOCAL v0.2.0 removed.
+- **Test kit:** the transport schemas and the registry carry the new versions.
+
 ---
 
-**End of PWC-CONFORMANCE-001 v0.1.0 English review draft.**
+**End of PWC-CONFORMANCE-001 v0.2.0 English review draft.**

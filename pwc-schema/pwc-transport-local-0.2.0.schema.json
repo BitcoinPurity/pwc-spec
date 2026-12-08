@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.1.0.schema.json",
-  "title": "PWC Transport Profile LOCAL v0.1.0",
-  "description": "Frames and local.* methods of PWC-TRANSPORT-LOCAL-001 v0.1.0. Core types are referenced from the Core schema, which must be registered with the validator.",
+  "$id": "https://purity-wallet-connect.invalid/schema/pwc-transport-local-0.2.0.schema.json",
+  "title": "PWC Transport Profile LOCAL v0.2.0",
+  "description": "Frames and local.* methods of PWC-TRANSPORT-LOCAL-001 v0.2.0. Core types are referenced from the Core schema, which must be registered with the validator.",
   "x-pwc-methods": {
     "local.hello": {
       "params": {
@@ -34,30 +34,6 @@
       },
       "result": {
         "$ref": "#/$defs/local.unpair.result"
-      }
-    },
-    "local.openDelegate": {
-      "params": {
-        "$ref": "#/$defs/local.openDelegate.params"
-      },
-      "result": {
-        "$ref": "#/$defs/local.openDelegate.result"
-      }
-    },
-    "local.delegated": {
-      "params": {
-        "$ref": "#/$defs/local.delegated.params"
-      },
-      "result": {
-        "$ref": "#/$defs/local.delegated.result"
-      }
-    },
-    "local.closeDelegate": {
-      "params": {
-        "$ref": "#/$defs/local.closeDelegate.params"
-      },
-      "result": {
-        "$ref": "#/$defs/local.closeDelegate.result"
       }
     }
   },
@@ -211,58 +187,6 @@
       ],
       "additionalProperties": false
     },
-    "DelegatedEventNotification": {
-      "type": "object",
-      "properties": {
-        "jsonrpc": {
-          "const": "2.0"
-        },
-        "method": {
-          "const": "local.delegatedEvent"
-        },
-        "params": {
-          "type": "object",
-          "properties": {
-            "delegate_id": {
-              "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
-            },
-            "event": {
-              "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/PwcEvent"
-            }
-          },
-          "required": [
-            "delegate_id",
-            "event"
-          ]
-        }
-      },
-      "required": [
-        "jsonrpc",
-        "method",
-        "params"
-      ],
-      "additionalProperties": false
-    },
-    "DelegatePrincipal": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "const": "web_origin"
-        },
-        "origin": {
-          "type": "string",
-          "pattern": "^(https://[^/?#\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?)$"
-        },
-        "private": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "kind",
-        "origin",
-        "private"
-      ]
-    },
     "ProviderFrame": {
       "oneOf": [
         {
@@ -273,9 +197,6 @@
         },
         {
           "$ref": "#/$defs/EventNotification"
-        },
-        {
-          "$ref": "#/$defs/DelegatedEventNotification"
         }
       ]
     },
@@ -330,13 +251,9 @@
         },
         "server_nonce": {
           "$ref": "#/$defs/Hex32"
-        },
-        "delegation": {
-          "type": "boolean"
         }
       },
       "required": [
-        "delegation",
         "max_frame_bytes",
         "protocol",
         "provider",
@@ -357,9 +274,6 @@
         "pairing_code": {
           "type": "string",
           "pattern": "^[0-9]{6}$"
-        },
-        "delegator": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -434,89 +348,6 @@
       },
       "required": [
         "unpaired"
-      ]
-    },
-    "local.openDelegate.params": {
-      "type": "object",
-      "properties": {
-        "principal": {
-          "$ref": "#/$defs/DelegatePrincipal"
-        }
-      },
-      "required": [
-        "principal"
-      ]
-    },
-    "local.openDelegate.result": {
-      "type": "object",
-      "properties": {
-        "delegate_id": {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
-        },
-        "client_id": {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
-        },
-        "session_id": {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
-        }
-      },
-      "required": [
-        "client_id",
-        "delegate_id",
-        "session_id"
-      ]
-    },
-    "local.delegated.params": {
-      "type": "object",
-      "properties": {
-        "delegate_id": {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
-        },
-        "method": {
-          "allOf": [
-            {
-              "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/MethodName"
-            },
-            {
-              "not": {
-                "pattern": "^local\\."
-              }
-            }
-          ]
-        },
-        "params": {
-          "type": "object"
-        }
-      },
-      "required": [
-        "delegate_id",
-        "method",
-        "params"
-      ]
-    },
-    "local.delegated.result": {
-      "type": "object"
-    },
-    "local.closeDelegate.params": {
-      "type": "object",
-      "properties": {
-        "delegate_id": {
-          "$ref": "https://purity-wallet-connect.invalid/schema/pwc-core-0.2.1.schema.json#/$defs/Id"
-        }
-      },
-      "required": [
-        "delegate_id"
-      ]
-    },
-    "local.closeDelegate.result": {
-      "type": "object",
-      "properties": {
-        "closed": {
-          "const": true
-        }
-      },
-      "required": [
-        "closed"
       ]
     }
   }

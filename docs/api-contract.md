@@ -1,6 +1,6 @@
 # API contract: pwc-provider
 
-This document states the interface of this implementation and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.1.0-EN.md`, `specs/PWC-Transport-Remote-v0.1.0-EN.md` and `pwc-schema/`, and are not repeated here.
+This document states the interface of this implementation and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.2.0-EN.md`, `specs/PWC-Transport-Remote-v0.2.0-EN.md` and `pwc-schema/`, and are not repeated here.
 
 ## 1. Transport
 
@@ -324,7 +324,7 @@ Enums: `WalletKind`, `WalletState`, `ScriptType`, `MessageFormat` (`BIP322_SIMPL
 
 # PWC Client (Rust)
 
-This section states the public interface of `pwc-client` and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.1.0-EN.md`, `specs/PWC-Transport-Remote-v0.1.0-EN.md` and `pwc-schema/`, and are not repeated here. Section 7 holds the signatures, errors and choices of REMOTE.
+This section states the public interface of `pwc-client` and the values it chooses where the specifications leave a choice. Field definitions, types and error-code meanings are those of `specs/PWC-Core-v0.2.1-EN.md`, `specs/PWC-Transport-Local-v0.2.0-EN.md`, `specs/PWC-Transport-Remote-v0.2.0-EN.md` and `pwc-schema/`, and are not repeated here. Section 7 holds the signatures, errors and choices of REMOTE.
 
 ## 1. Discovery and handshake
 
@@ -540,3 +540,120 @@ Variants of `Error` and their values:
 | `Error.Rpc` | `e.code`, `e.message` |
 | `Error.UnsafeEndpoint`, `Error.Protocol`, `Error.Io` | `e[0]`: the text |
 | The others | None |
+
+# Web pages through a browser extension (planned)
+
+Planned: nothing in this part is implemented yet. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
+
+## 1. Delegation in `pwc-provider`
+
+| Item | Value |
+|---|---|
+| `Config.delegation` | `bool`, default `false` |
+| Delegated sessions | At most 64 open per pairing; one more `remote.openDelegate` gets `RATE_LIMITED` |
+| Unanswered requests | At most 16 per principal (the pairing's own and each delegated session) and 64 per pairing; one more gets `RATE_LIMITED` |
+| Prompt rate | `prompt_limit` for each delegated principal, and once more for all delegated principals of one pairing together |
+
+| Method | Notes |
+|---|---|
+| `remote.openDelegate` | An origin or `kind` that is not of REMOTE §6.2: `INVALID_ARGUMENT`. Otherwise answers `delegate_id`, the delegated `client_id` and a new `session_id` |
+| `remote.delegated` | An inner `local.*` or `remote.*` method: `INVALID_ARGUMENT`. Otherwise the result or error of the inner Core request, evaluated in the delegated session |
+| `remote.closeDelegate` | Answers `{"closed": true}` |
+| `remote.delegatedEvent` | `pwc.event` of a delegated principal holding `events:read`, and `session.expired` to such a principal before its session ends for any reason other than `remote.closeDelegate` |
+
+All three methods give `UNSUPPORTED_OPERATION` when delegation is off or the pairing is not a delegator, and `UNAUTHENTICATED` for a `delegate_id` that is unknown or whose session has ended.
+
+Pairing, `Remote::pair(uri)` with `delegator=1`: refused without a prompt when `Config.delegation` is `false`, with `RemoteError::DelegationDisabled` and `remote.pairingRejected` sent once; otherwise as any pairing, with `delegator: true` in the prompt and in `remote.paired`.
+
+```rust
+pub struct RemotePairingRequest { /* … */ pub delegator: bool }
+pub struct Requester { /* … */ pub delegation: Option<Delegation> }
+pub struct Delegation { pub origin: Text, pub private: bool, pub via_client_id: Id, pub via_name: Text }
+pub struct PairedClient { /* … */ pub delegator: bool }
+pub struct DelegatedPrincipal { pub client_id: Id, pub origin: Text, pub private: bool }
+
+provider.delegated_principals(&delegator_client_id);   // Vec<DelegatedPrincipal>; empty for a Client that is not a delegator
+provider.revoke_delegated(&delegated_client_id);       // deletes the principal and its grants, ends its sessions; false if unknown
+provider.unpair_client(&delegator_client_id);          // also deletes all of its delegated principals
+```
+
+## 2. `pwc-loopback-relay`
+
+```rust
+let relay = LoopbackRelay::start(LoopbackConfig::default()).await?;   // inside a Tokio runtime
+relay.url();                                                           // "ws://127.0.0.1:27180"
+relay.close().await;                                                   // or drop
+```
+
+| `LoopbackConfig` field | Default |
+|---|---|
+| `port` | 27180; 0 for any free port |
+| `max_connections` | 128 |
+| `max_subscriptions` | 8 per connection |
+| `max_message_bytes` | 262144 |
+
+| Situation | Answer |
+|---|---|
+| Handshake with `Origin` `null`, or of scheme `http` or `https` | HTTP 403 |
+| Handshake over `max_connections` | HTTP 503 |
+| A message above `max_message_bytes` | The connection is closed |
+| `EVENT` of another kind, or not of the NIP-01 shape | `OK` false, `invalid:` reason; not forwarded |
+| `REQ` with a filter without kind 27180 or without a `#p` value | `CLOSED`, reason `unsupported:` |
+| `REQ` over `max_subscriptions` | `CLOSED`, reason `error:` |
+| `EVENT` of kind 27180 | `OK` true; forwarded to the matching subscriptions open at that moment |
+| `REQ` accepted | `EOSE` at once |
+
+`start` fails when the port is taken; the demo binary then reports it and stops.
+
+## 3. Java Provider SDK 0.4.0
+
+| Rust | Java |
+|---|---|
+| `Config.delegation` | `Config.Builder.delegation(boolean)`, `Config.delegation()` |
+| `RemotePairingRequest.delegator` | `RemotePairingPrompt.isDelegator()` |
+| `Requester.delegation` | `Requester.delegation()`, nullable `Delegation(String origin, boolean isPrivate, String viaClientId, String viaName)` |
+| `PairedClient.delegator` | `PairedClient.isDelegator()` |
+| `delegated_principals`, `revoke_delegated` | `List<DelegatedPrincipal> Provider.delegatedPrincipals(String clientId)`, `boolean Provider.revokeDelegated(String clientId)` |
+| `RemoteError::DelegationDisabled` | `RemoteException` reason `DELEGATION_DISABLED` |
+| `LoopbackRelay` | `LoopbackRelay.start(int port)`, `url()`, `close()`; `AutoCloseable`. A taken port throws `EndpointException` |
+
+Demo program: `--delegation`, `--loopback-relay` and `--loopback-relay-port N`, as the Rust demo binary.
+
+## 4. `pwc-client-js`
+
+```ts
+interface Storage {
+  get(key: string): Promise<string | undefined>;
+  set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+const invitation = await Invitation.start(storage, { name, relays, delegator: true });
+invitation.uri;                                   // "pwc-remote://…", saved before it is returned
+const comparison = await invitation.answer();     // the wallet's remote.paired or remote.pairingRejected
+comparison.sas;                                   // 6 digits
+const pairing = await comparison.confirm(true);   // saved before it resolves; false discards the key
+
+await pairing.request(method, params);            // any Core method; also pairing.getCapabilities() and the others by name
+pairing.onEvent(listener);
+await pairing.ping(); await pairing.updateRelays(relays); await pairing.unpair();
+
+const { delegateId, clientId, sessionId } = await pairing.openDelegate({ kind: "web_origin", origin, private: false });
+await pairing.delegated(delegateId, method, params);
+pairing.onDelegatedEvent(listener);               // (delegateId, event)
+await pairing.closeDelegate(delegateId);
+
+const { invitations, pairings } = await resume(storage);   // after the process was ended
+```
+
+| Situation | Result |
+|---|---|
+| The wallet does not answer a request in 30 seconds | `PwcError` `PROVIDER_UNAVAILABLE`, `retryable` true; repeat with the same `idempotency_key` |
+| The wallet refuses the pairing | `PwcError` `USER_REJECTED` from `answer()` |
+| No answer to the invitation in 10 minutes | `ClientError` `timeout` |
+| `confirm(false)` | `ClientError` `sas_mismatch`; nothing is kept |
+| `remote.paired` without `delegator: true` to a delegator invitation | `ClientError` `not_delegator`; `remote.unpair` is sent and nothing is kept |
+| A request from a pairing ended by `unpair()` or `session.expired` | `ClientError` `closed` |
+| A relay URL that is neither `wss:` nor `ws:` to a loopback host | `ClientError` `invalid_relay` |
+
+Storage keys start with `pwc/`. Values are JSON text; a pairing's record holds its transport private key, which the extension keeps where BROWSER §7.3 says.
