@@ -86,11 +86,35 @@ public final class Provider implements AutoCloseable {
 
     /**
      * Unpairs a Client from the wallet's own interface; same effect as {@code local.unpair} (LOCAL §5.7) or
-     * {@code remote.unpair} (REMOTE §6).
+     * {@code remote.unpair} (REMOTE §6). Unpairing a delegator also deletes its delegated principals.
      */
     public void unpairClient(String clientId) {
         try {
             Native.providerUnpairClient(handle(), clientId);
+        } finally {
+            Reference.reachabilityFence(this);
+        }
+    }
+
+    /**
+     * The websites of a delegator, private ones included, for the wallet to list and revoke one by one; empty for
+     * a Client that is not a delegator.
+     */
+    public List<DelegatedPrincipal> delegatedPrincipals(String clientId) {
+        try {
+            return List.copyOf(Native.providerDelegatedPrincipals(handle(), clientId));
+        } finally {
+            Reference.reachabilityFence(this);
+        }
+    }
+
+    /**
+     * Revokes a website of a delegator: deletes its delegated principal and grants, and ends its sessions; false if
+     * {@code clientId} is not a delegated principal.
+     */
+    public boolean revokeDelegated(String clientId) {
+        try {
+            return Native.providerRevokeDelegated(handle(), clientId);
         } finally {
             Reference.reachabilityFence(this);
         }

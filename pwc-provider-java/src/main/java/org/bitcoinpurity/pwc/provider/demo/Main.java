@@ -17,6 +17,7 @@ import org.bitcoinpurity.pwc.provider.Config;
 import org.bitcoinpurity.pwc.provider.EndpointException;
 import org.bitcoinpurity.pwc.provider.GrantChoice;
 import org.bitcoinpurity.pwc.provider.LocalServer;
+import org.bitcoinpurity.pwc.provider.LoopbackRelay;
 import org.bitcoinpurity.pwc.provider.MemoryBackend;
 import org.bitcoinpurity.pwc.provider.MessageSignPrompt;
 import org.bitcoinpurity.pwc.provider.PairedClient;
@@ -34,21 +35,28 @@ import org.bitcoinpurity.pwc.provider.WalletBackend;
 import org.bitcoinpurity.pwc.provider.WalletInfo;
 
 /**
- * Demo PWC Provider backed by the in-memory wallet, on LOCAL and, with {@code --relay}, on REMOTE.
+ * Demo PWC Provider backed by the in-memory wallet, on LOCAL and, with {@code --relay} or the loopback relay, on
+ * REMOTE.
  *
- * <p>Usage: {@code Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...}; {@code --dir}
- * is for macOS and Linux, Windows endpoints being named pipes. A line on standard input that starts with
- * {@code pwc-remote://} is the pairing URI of a Client on another device.
+ * <p>Usage: {@code Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...
+ * [--loopback-relay | --loopback-relay-port N] [--delegation]}; {@code --dir} is for macOS and Linux, Windows
+ * endpoints being named pipes. A line on standard input that starts with {@code pwc-remote://} is the pairing URI
+ * of a REMOTE Client. {@code --loopback-relay} runs a relay on {@code 127.0.0.1}, port 27180 or that of
+ * {@code --loopback-relay-port}, for REMOTE Clients on this computer such as a browser extension, and pairs
+ * through it too. {@code --delegation} lets Clients pair as delegators, which act on behalf of websites.
  */
 public final class Main {
     /** Put in the answers when standard input ends. */
     private static final String END = new String();
 
+    /** The default port of loopback relays (PWC-REGISTRY-001). */
+    private static final int LOOPBACK_RELAY_PORT = 27180;
+
     private Main() {}
 
     private static void usage() {
-        System.err.println(
-                "usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...");
+        System.err.println("usage: pwc-provider [--dir DIR] [--approve ask|auto] [--approve-delay-ms N]"
+                + " [--relay URL]... [--loopback-relay | --loopback-relay-port N] [--delegation]");
         System.exit(2);
     }
 
@@ -121,7 +129,8 @@ public final class Main {
                 if (!line.startsWith("pwc-remote://")) {
                     answers.add(line);
                 } else if (remote == null) {
-                    System.err.println("pwc-provider: pass --relay URL to pair with a Client on another device");
+                    System.err.println(
+                            "pwc-provider: pass --relay URL or --loopback-relay to pair with a REMOTE Client");
                 } else {
                     // On its own thread: the pairing waits for the answer to its prompt, which is read here.
                     Thread.ofPlatform().daemon().start(() -> {
@@ -146,12 +155,23 @@ public final class Main {
         List<String> relays = new ArrayList<>();
         boolean auto = false;
         long delay = 300;
-        for (int i = 0; i < args.length; i += 2) {
+        Integer loopbackPort = null;
+        boolean delegation = false;
+        for (int i = 0; i < args.length; i++) {
+            String option = args[i];
+            if (option.equals("--loopback-relay")) {
+                loopbackPort = LOOPBACK_RELAY_PORT;
+                continue;
+            }
+            if (option.equals("--delegation")) {
+                delegation = true;
+                continue;
+            }
             if (i + 1 >= args.length) {
                 usage();
             }
-            String value = args[i + 1];
-            switch (args[i]) {
+            String value = args[++i];
+            switch (option) {
                 case "--dir" -> dir = Path.of(value);
                 case "--relay" -> relays.add(value);
                 case "--approve" -> {
@@ -168,13 +188,24 @@ public final class Main {
                         usage();
                     }
                 }
+                case "--loopback-relay-port" -> {
+                    try {
+                        loopbackPort = Integer.parseInt(value);
+                    } catch (NumberFormatException e) {
+                        usage();
+                    }
+                    if (loopbackPort < 0 || loopbackPort > 65535) {
+                        usage();
+                    }
+                }
                 default -> usage();
             }
         }
         MemoryBackend backend = MemoryBackend.demo();
         BlockingQueue<String> answers = new LinkedBlockingQueue<>();
         PromptHandler prompts = auto ? approveAutomatically(backend, delay) : ask(backend, answers);
-        Provider provider = Provider.create(backend, Config.defaults(), prompts);
+        Config config = Config.defaults().toBuilder().delegation(delegation).build();
+        Provider provider = Provider.create(backend, config, prompts);
         LocalServer server;
         try {
             server = dir == null
@@ -186,6 +217,18 @@ public final class Main {
             return;
         }
         System.err.println("pwc-provider listening on " + server.path());
+        LoopbackRelay loopback = null;
+        if (loopbackPort != null) {
+            try {
+                loopback = LoopbackRelay.start(loopbackPort);
+            } catch (EndpointException e) {
+                System.err.println("pwc-provider: " + e.getMessage());
+                System.exit(1);
+                return;
+            }
+            System.err.println("pwc-provider runs a loopback relay at " + loopback.url());
+            relays.add(loopback.url());
+        }
         RemoteServer remote = null;
         if (!relays.isEmpty()) {
             try {
@@ -203,7 +246,13 @@ public final class Main {
             System.err.println(
                     "WARNING: --approve auto approves every pairing and request without asking. Test use only.");
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(server::close));
+        LoopbackRelay relay = loopback;
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            server.close();
+            if (relay != null) {
+                relay.close();
+            }
+        }));
         new CountDownLatch(1).await();
     }
 }

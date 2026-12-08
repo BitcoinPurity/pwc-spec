@@ -234,7 +234,7 @@ Backend methods are never called concurrently with each other. They are called w
 
 ## 8. Java Provider SDK
 
-Module and package `org.bitcoinpurity.pwc.provider`, version 0.3.0. Sections 1 to 7 apply unchanged. "Nullable" means the field is `null` when the Rust field is `None`.
+Module and package `org.bitcoinpurity.pwc.provider`, version 0.4.0. Sections 1 to 7 apply unchanged; delegation and the loopback relay are in section 3 of "Web pages through a browser extension" below. "Nullable" means the field is `null` when the Rust field is `None`.
 
 ### 8.1 Provider and server
 
@@ -256,14 +256,14 @@ Module and package `org.bitcoinpurity.pwc.provider`, version 0.3.0. Sections 1 t
 | `LocalServer.start(Provider, Path dir)`, `start(Provider, Path dir, String providerId)` | `local::bind` and `local::serve` | macOS and Linux; `UnsupportedOperationException` on Windows |
 | `EndpointException` | `EndpointError` | Kind `UNSAFE_DIRECTORY`, `PATH_TOO_LONG`, `ALREADY_RUNNING`, `NAME_TAKEN` (Windows) or `IO`, and the path or pipe name |
 | `Path path()`, `void close()` | `Endpoint::path`, dropping `serve` | The socket path or pipe name; `close` returns after the socket file is removed |
-| `RemoteServer.start(Provider, List<String> relays)`, `start(Provider, String providerId, List<String> relays)` | `remote::start` | `PROVIDER_ID` without `providerId`. Throws `RemoteException` with kind `INVALID_RELAY` |
+| `RemoteServer.start(Provider, List<String> relays)`, `start(Provider, String providerId, List<String> relays)` | `remote::start` | `PROVIDER_ID` without `providerId`. `wss:` URLs, or `ws:` URLs on a loopback host. Throws `RemoteException` with kind `INVALID_RELAY` |
 | `PairedClient pair(String uri)` | `Remote::pair` | Blocks until the pairing is made or fails. Throws `RemoteException`; `IllegalStateException` when the server is closed, also while the call waits |
 | `void close()` of `RemoteServer` | dropping the `Remote` | Closes the relay connections; the pairings stay in the Provider's state |
-| `RemoteException` | `RemoteError` | Kind `INVALID_RELAY`, `INVALID_URI`, `REFUSED`, `EXPIRED` or `RELAY_UNAVAILABLE` |
+| `RemoteException` | `RemoteError` | Kind `INVALID_RELAY`, `INVALID_URI`, `REFUSED`, `EXPIRED`, `RELAY_UNAVAILABLE` or `DELEGATION_DISABLED` |
 
-`Config` (record, `Config.defaults()`, `toBuilder()`): `providerName`, `providerVersion`, `limits`, `helloTimeout`, `authTimeout`, `pairingTimeout`, `approvalTimeout`, `reservationTtl` (`Duration`), `pairingLimit`, `authFailureLimit` (`RateLimit(int max, Duration window)`), `authFailureDelay`, `promptLimit`, `eventBuffer` (`int`). `Limits` (record, `Limits.defaults()`, `toBuilder()`): `maxPageSize`, `maxPsbtBytes`, `maxCombinePsbts`, `maxRawTransactionBytes`, `maxMessageBytes`, `maxConcurrentOperations`, `operationRetentionSeconds`, `highFeeRate` (`long`, sat/kvB).
+`Config` (record, `Config.defaults()`, `toBuilder()`): `providerName`, `providerVersion`, `limits`, `helloTimeout`, `authTimeout`, `pairingTimeout`, `approvalTimeout`, `reservationTtl` (`Duration`), `pairingLimit`, `authFailureLimit` (`RateLimit(int max, Duration window)`), `authFailureDelay`, `promptLimit`, `eventBuffer` (`int`), `delegation` (`boolean`). `Limits` (record, `Limits.defaults()`, `toBuilder()`): `maxPageSize`, `maxPsbtBytes`, `maxCombinePsbts`, `maxRawTransactionBytes`, `maxMessageBytes`, `maxConcurrentOperations`, `operationRetentionSeconds`, `highFeeRate` (`long`, sat/kvB).
 
-`PairedClient(clientId, claimedName, claimedDescription nullable, Instant pairedAt, Instant lastConnectedAt, PeerInfo peer, RemotePeer remote nullable)`; `RemotePeer(String clientKey, List<String> relays)` is set for a REMOTE pairing, whose `peer` has two nulls. `Grant(grantId, clientId, network, List<String> scopes, walletIds, accountIds, Instant createdAt, Instant expiresAt nullable, GrantStatus status, GrantConstraints constraints nullable)`; `GrantStatus`: `ACTIVE`, `REVOKED`, `EXPIRED`.
+`PairedClient(clientId, claimedName, claimedDescription nullable, Instant pairedAt, Instant lastConnectedAt, PeerInfo peer, RemotePeer remote nullable, boolean isDelegator)`; `RemotePeer(String clientKey, List<String> relays)` is set for a REMOTE pairing, whose `peer` has two nulls. `Grant(grantId, clientId, network, List<String> scopes, walletIds, accountIds, Instant createdAt, Instant expiresAt nullable, GrantStatus status, GrantConstraints constraints nullable)`; `GrantStatus`: `ACTIVE`, `REVOKED`, `EXPIRED`.
 
 ### 8.2 Prompts
 
@@ -279,7 +279,7 @@ Module and package `org.bitcoinpurity.pwc.provider`, version 0.3.0. Sections 1 t
 
 - Every prompt: `boolean isWithdrawn()`; `toString()` is the Rust `Display` text.
 - A second answer throws `IllegalStateException`. An answer to a withdrawn prompt has no effect.
-- `PeerInfo(Integer pid nullable, Path executable nullable)`, `Requester(clientId, claimedName, PeerInfo peer, RemotePeer remote nullable)`, `GrantConstraints(Long maxAmountSatsPerRequest nullable, Instant validUntil nullable)`, `GrantChoice(network, List<String> scopes, walletIds, accountIds, Instant expiresAt nullable, GrantConstraints constraints nullable)`, `OutputSummary(address nullable, String scriptPubKey hex, long amountSats, boolean toThisAccount)`.
+- `PeerInfo(Integer pid nullable, Path executable nullable)`, `Requester(clientId, claimedName, PeerInfo peer, RemotePeer remote nullable, Delegation delegation nullable)`, `GrantConstraints(Long maxAmountSatsPerRequest nullable, Instant validUntil nullable)`, `GrantChoice(network, List<String> scopes, walletIds, accountIds, Instant expiresAt nullable, GrantConstraints constraints nullable)`, `OutputSummary(address nullable, String scriptPubKey hex, long amountSats, boolean toThisAccount)`.
 
 ### 8.3 Backend
 
@@ -319,7 +319,7 @@ Enums: `WalletKind`, `WalletState`, `ScriptType`, `MessageFormat` (`BIP322_SIMPL
 
 ### 8.4 Demo program
 
-`java --enable-native-access=ALL-UNNAMED -cp <classpath> org.bitcoinpurity.pwc.provider.demo.Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]...`, with the behavior of section 2.4 of the product specification, including pairing URIs on standard input. `./gradlew run --args="--approve auto"` runs it; `./gradlew installDist` writes the start script `build/install/pwc-provider-java/bin/pwc-provider-java`, which uses `JAVA_HOME`.
+`java --enable-native-access=ALL-UNNAMED -cp <classpath> org.bitcoinpurity.pwc.provider.demo.Main [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]... [--loopback-relay | --loopback-relay-port N] [--delegation]`, with the behavior of section 2.4 of the product specification, including pairing URIs on standard input. `./gradlew run --args="--approve auto"` runs it; `./gradlew installDist` writes the start script `build/install/pwc-provider-java/bin/pwc-provider-java`, which uses `JAVA_HOME`.
 
 # PWC Client (Rust)
 
@@ -542,7 +542,7 @@ Variants of `Error` and their values:
 
 # Web pages through a browser extension
 
-Sections 1 and 2 are implemented; the other sections are planned. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
+Sections 1 to 3 are implemented; the other sections are planned. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
 
 ## 1. Delegation in `pwc-provider`
 
@@ -615,7 +615,7 @@ relay.close().await;                                                   // or dro
 | `PairedClient.delegator` | `PairedClient.isDelegator()` |
 | `delegated_principals`, `revoke_delegated` | `List<DelegatedPrincipal> Provider.delegatedPrincipals(String clientId)`, `boolean Provider.revokeDelegated(String clientId)` |
 | `RemoteError::DelegationDisabled` | `RemoteException` reason `DELEGATION_DISABLED` |
-| `LoopbackRelay` | `LoopbackRelay.start(int port)`, `url()`, `close()`; `AutoCloseable`. A taken port throws `EndpointException` |
+| `LoopbackRelay` | `LoopbackRelay.start(int port)`, `url()`, `close()`; `AutoCloseable`. Port 0 takes any free port. A taken port throws `EndpointException` of kind `IO`, whose path is empty; a port outside 0 to 65535 throws `IllegalArgumentException`. `close` returns once the connections are closed |
 
 Demo program: `--delegation`, `--loopback-relay` and `--loopback-relay-port N`, as the Rust demo binary.
 

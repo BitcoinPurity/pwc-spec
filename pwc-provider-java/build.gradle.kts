@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "org.bitcoinpurity.pwc"
-version = "0.3.0"
+version = "0.4.0"
 
 java {
     toolchain {
@@ -105,7 +105,7 @@ publishing {
             from(components["java"])
             pom {
                 name = "PWC Provider SDK for Java"
-                description = "The Rust PWC Provider (Core v0.2.1 over LOCAL v0.1.0 and REMOTE v0.1.0) for Java host wallets, through JNI"
+                description = "The Rust PWC Provider (Core v0.2.1 over LOCAL v0.2.0 and REMOTE v0.2.0) for Java host wallets, through JNI"
                 url = "https://github.com/BitcoinPurity/pwc-spec"
                 licenses {
                     license {

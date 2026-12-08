@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use jni::objects::{GlobalRef, JObject, JValue};
 use jni::JNIEnv;
-use pwc_provider::prompt::{GrantChoice, PeerInfo, Prompt, RemotePeer, Requester};
+use pwc_provider::prompt::{Delegation, GrantChoice, PeerInfo, Prompt, RemotePeer, Requester};
 use pwc_provider::provider::PromptReceiver;
 use pwc_provider::types::{GrantConstraints, PositiveSats};
 use tokio::sync::oneshot;
@@ -90,16 +90,38 @@ pub fn remote_peer<'l>(env: &mut JNIEnv<'l>, p: Option<&RemotePeer>) -> Result<J
     )
 }
 
+/// The website a delegator asks for, or null.
+fn delegation<'l>(env: &mut JNIEnv<'l>, d: Option<&Delegation>) -> Result<JObject<'l>> {
+    let Some(d) = d else {
+        return Ok(JObject::null());
+    };
+    let origin = string(env, &d.origin)?;
+    let via = string(env, d.via_client_id.as_str())?;
+    let via_name = string(env, d.via_name.as_str())?;
+    new(
+        env,
+        "Delegation",
+        &format!("({STRING}Z{STRING}{STRING})V"),
+        &[
+            (&origin).into(),
+            JValue::Bool(d.private.into()),
+            (&via).into(),
+            (&via_name).into(),
+        ],
+    )
+}
+
 fn requester<'l>(env: &mut JNIEnv<'l>, r: &Requester) -> Result<JObject<'l>> {
     let id = string(env, r.client_id.as_str())?;
     let name = string(env, r.claimed_name.as_str())?;
     let p = peer(env, &r.peer)?;
     let remote = remote_peer(env, r.remote.as_ref())?;
+    let d = delegation(env, r.delegation.as_ref())?;
     new(
         env,
         "Requester",
-        &format!("({STRING}{STRING}L{PKG}PeerInfo;L{PKG}RemotePeer;)V"),
-        &[(&id).into(), (&name).into(), (&p).into(), (&remote).into()],
+        &format!("({STRING}{STRING}L{PKG}PeerInfo;L{PKG}RemotePeer;L{PKG}Delegation;)V"),
+        &[(&id).into(), (&name).into(), (&p).into(), (&remote).into(), (&d).into()],
     )
 }
 
@@ -122,6 +144,8 @@ pub fn constraints<'l>(env: &mut JNIEnv<'l>, c: Option<&GrantConstraints>) -> Re
 
 fn prompt_to_java<'l>(env: &mut JNIEnv<'l>, prompt: Prompt) -> Result<JObject<'l>> {
     let text = string(env, &prompt.to_string())?;
+    // Only a REMOTE pairing prompt's constructor takes a last argument: whether the Client asks to be a delegator.
+    let mut delegator = None;
     let (class, request_class, request, reply) = match prompt {
         Prompt::Pairing { request: r, reply } => {
             let name = string(env, r.claimed_name.as_str())?;
@@ -141,6 +165,7 @@ fn prompt_to_java<'l>(env: &mut JNIEnv<'l>, prompt: Prompt) -> Result<JObject<'l
             let relays = strings(env, &r.relays)?;
             let sas = string(env, &r.sas)?;
             let key = string(env, &r.client_key)?;
+            delegator = Some(r.delegator);
             let request = new(
                 env,
                 "RemotePairingRequest",
@@ -248,12 +273,13 @@ fn prompt_to_java<'l>(env: &mut JNIEnv<'l>, prompt: Prompt) -> Result<JObject<'l
         }
     };
     let handle = Box::into_raw(Box::new(ReplyHandle::new(Some(reply))));
-    let made = new(
-        env,
-        class,
-        &format!("(J{STRING}L{PKG}{request_class};)V"),
-        &[JValue::Long(handle as i64), (&text).into(), (&request).into()],
-    );
+    let mut args = vec![JValue::Long(handle as i64), (&text).into(), (&request).into()];
+    let mut sig = format!("(J{STRING}L{PKG}{request_class};");
+    if let Some(d) = delegator {
+        args.push(JValue::Bool(d.into()));
+        sig.push('Z');
+    }
+    let made = new(env, class, &format!("{sig})V"), &args);
     if made.is_err() {
         // SAFETY: the Java object that would own the handle was not created.
         drop(unsafe { Box::from_raw(handle) });
