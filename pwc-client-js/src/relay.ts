@@ -231,3 +231,22 @@ export class RelayConnection {
     }
   }
 }
+
+/** The connections that listen on a relay list; `ready` once one relay has the subscription. */
+export class Listening {
+  readonly connections: RelayConnection[];
+  readonly ready: Promise<void>;
+  onEvent: (e: unknown) => void = () => {};
+
+  constructor(urls: string[], key: TransportKey) {
+    let ready = () => {};
+    this.ready = new Promise((resolve) => (ready = resolve));
+    this.connections = urls.map((url) => new RelayConnection(url, key, { event: (e) => this.onEvent(e), ready }));
+  }
+
+  close() {
+    for (const c of this.connections) {
+      c.close();
+    }
+  }
+}

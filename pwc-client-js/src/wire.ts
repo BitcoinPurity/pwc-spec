@@ -34,6 +34,16 @@ export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** A `Text` of the Core: 1 to 256 characters, no control characters. */
+export function isText(v: unknown): v is string {
+  return typeof v === "string" && [...v].length >= 1 && [...v].length <= 256 && !/[\u0000-\u001f\u007f-\u009f]/.test(v);
+}
+
+/** An `Id` of the Core. */
+export function isId(v: unknown): v is string {
+  return typeof v === "string" && /^[A-Za-z0-9._~:-]{1,128}$/.test(v);
+}
+
 function parse(bytes: Uint8Array): unknown {
   try {
     return JSON.parse(decoder.decode(bytes));

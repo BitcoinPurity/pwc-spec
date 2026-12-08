@@ -19,7 +19,8 @@ export type ClientErrorCode =
   | "not_delegator"
   | "closed"
   | "invalid_relay"
-  | "invalid_argument";
+  | "invalid_argument"
+  | "invalid_response";
 
 /** An error of this library that the Provider did not send. */
 export class ClientError extends Error {
@@ -30,6 +31,31 @@ export class ClientError extends Error {
     this.name = "ClientError";
     this.code = code;
   }
+}
+
+/** A JSON-RPC error other than a `PwcError` (LOCAL §4.3). */
+export class RpcError extends Error {
+  readonly code: number;
+
+  constructor(code: number, message: string) {
+    super(message);
+    this.name = "RpcError";
+    this.code = code;
+  }
+}
+
+/** The error of a JSON-RPC error object. */
+export function rpcError(error: unknown): Error {
+  const e = typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {};
+  const data = typeof e.data === "object" && e.data !== null ? (e.data as Record<string, unknown>) : {};
+  if (e.code === 1000 && typeof data.code === "string" && typeof data.message === "string") {
+    const retryable = typeof data.retryable === "boolean" ? data.retryable : undefined;
+    return new PwcError(data.code, data.message, data.details, retryable);
+  }
+  if (Number.isInteger(e.code) && e.code !== 1000 && typeof e.message === "string") {
+    return new RpcError(e.code as number, e.message);
+  }
+  return new ClientError("invalid_response", "the Provider sent an invalid error");
 }
 
 export function unavailable(): PwcError {

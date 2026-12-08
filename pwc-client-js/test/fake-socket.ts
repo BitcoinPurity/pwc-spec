@@ -10,6 +10,8 @@ export class FakeSocket {
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   onclose: ((ev: unknown) => void) | null = null;
   onerror: ((ev: unknown) => void) | null = null;
+  /** Called with each message the client sends. */
+  onsend: ((message: any) => void) | null = null;
 
   constructor(url: string) {
     this.url = url;
@@ -20,6 +22,7 @@ export class FakeSocket {
       throw new Error("not open");
     }
     this.sent.push(JSON.parse(text));
+    this.onsend?.(this.sent.at(-1));
   }
 
   close() {
