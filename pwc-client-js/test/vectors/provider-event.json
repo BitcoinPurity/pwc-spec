@@ -1,0 +1,17 @@
+{
+  "client_secret_key": "c8a508a41d81e6a27784b6b535b81c94578e78b8b988e4bc8f3b53df739346aa",
+  "event": {
+    "content": "AtjM109zO7BPPlXIBppuShuqS0yYphMiVZQUGaSPOhob8MnU0J3jyE4F9GB7umlm7M//aPO1mehD7VwrApFx3CVoQNlmbsWubPiKe5+WL3bl8QKOLI6uLPChk7sgcS7UTn/0YkGGsZB2un732oi7844/ETPYbV5tSfaJHsGoEUdqfwEkHrrlAamISIxrNYFUKdq2FDQcevRgV7Upo0+2AX6tQ6U3h9rHzGNC4QzxWLmcGFovwOkMI5gODUqLCLpkI6oB/kEmmfyAdw4VriTbD89ZBsMMHMjGcukPbpa6zfL+8pf+W8W04So4zaN/WEoIW+74r7S7GUg3JnpN7+lplu7HHijHI0w6OqKpRab+63uUf2NQr66NUWnsRbiMqIIX79MSVZtEuFGjcZGu+RSVxjupBm1vPGZPKPhkJJpIHE8mSEyOEZrlDRnXxmng+YNhRmRFZ6SuNiHSBwEIeuaIj61VpfwrPxcYFIqVlzZ84bWek/Su49TjK8WDXgyNN25tqRaEnseDgDLwdkC6v1pYJcwAhgh9Q4SFXhv3Vc+8LxFeQjunNQXnP6WAky6Nq/lAOFSHiaUmE1+pJEDyw3LY0DkJVQ==",
+    "created_at": 1796730812,
+    "id": "2f702ac23054346543d6589f0a869fc9fc3d75c22cf7522a0a3a8353dec96932",
+    "kind": 27180,
+    "pubkey": "474fafd80ba07a70305ec01fe26fa7efa9e2c7911da255fa5ab730bee7b1d56f",
+    "sig": "899f3b29f18120bf9b841fdc7bc191540dde91c3fc59cc94d97c2fe28732ad33ccb109bbaa1cad3337837982105f131f5e445896d4e264e151442f6ae611a052",
+    "tags": [
+      [
+        "p",
+        "feba77e21110bf6957ad185e59246797c2ae4ebf163fa1e837313673956cb450"
+      ]
+    ]
+  }
+}
