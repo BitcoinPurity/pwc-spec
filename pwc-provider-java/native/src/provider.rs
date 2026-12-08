@@ -458,6 +458,7 @@ fn remote_error(e: RemoteError) -> Error {
         RemoteError::Refused => "REFUSED",
         RemoteError::Expired => "EXPIRED",
         RemoteError::RelayUnavailable => "RELAY_UNAVAILABLE",
+        RemoteError::DelegationDisabled => "DELEGATION_DISABLED",
     };
     Error::Kind {
         class: "org/bitcoinpurity/pwc/provider/RemoteException",

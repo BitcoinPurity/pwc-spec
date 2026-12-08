@@ -26,7 +26,9 @@ pwc-provider/
 │   ├── local/
 │   │   ├── unix.rs     endpoint directory and AF_UNIX socket, peer check through SO_PEERCRED
 │   │   └── windows.rs  named pipe with first-instance flag and DACL, peer check through the process token
-│   └── remote.rs       REMOTE transport: pairing URI, events, replay protection, parts, remote.* methods
+│   ├── remote.rs       REMOTE transport: pairing URI, events, replay protection, parts, remote.* methods
+│   └── remote/
+│       └── delegate.rs the delegated sessions of a delegator pairing
 ├── examples/
 │   └── remote_peer.rs  the relay and the REMOTE Client of the tests as a program
 └── tests/              integration tests over the Unix socket, and over a relay inside the tests
@@ -366,9 +368,9 @@ Asynchronous methods are exported with UniFFI's Tokio support: the library runs 
 | pwc-provider, tempfile, tokio (tests only) | The Provider for the Python test |
 | base64, bitcoin, futures-util, getrandom, jsonschema, nostr, serde_json, tokio-tungstenite (tests only) | Needed by the relay of the Provider's tests, which the Python test includes by path |
 
-# Web pages through a browser extension (planned design)
+# Web pages through a browser extension
 
-Planned: nothing in this part is implemented yet. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
+Section 1 is implemented; the other sections are the planned design. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
 
 ```text
 web page ──BROWSER page interface──► extension (pwc-client-js, delegator pairing)
@@ -384,13 +386,13 @@ web page ──BROWSER page interface──► extension (pwc-client-js, delegat
 
 | Module | Change |
 |---|---|
-| `src/remote.rs` | The URI parameter `delegator`; `delegator: true` in `remote.paired`; `remote.openDelegate`, `remote.delegated` and `remote.closeDelegate` answered in the pairing task; `remote.delegatedEvent` |
-| `src/remote/delegate.rs` | The open delegated sessions of one pairing: `delegate_id` to session, the limits on sessions and unanswered requests |
-| `src/provider/mod.rs` | A delegated principal is a Client with a `delegation` record (delegator `client_id`, origin, `private`): looked up or created for the pair (delegator, origin), deleted with its grants for a private principal when its session ends, listed and revoked by the host, deleted with its delegator. The prompt rate of a delegated principal is counted for it and for its delegator |
+| `src/remote.rs` | The URI parameter `delegator`; `delegator: true` in `remote.paired`; `remote.openDelegate`, `remote.delegated` and `remote.closeDelegate` answered in the pairing task; the limits on unanswered requests |
+| `src/remote/delegate.rs` | The open delegated sessions of one pairing: `delegate_id` to session, the limit on sessions, the parameters and origins of the three methods |
+| `src/provider/mod.rs` | A delegated principal is a Client with a `delegation` record (delegator `client_id`, origin, `private`): looked up or created for the pair (delegator, origin), deleted with its grants for a private principal when its session ends, listed and revoked by the host, deleted with its delegator. The prompt rate of a delegated principal is counted for it and for its delegator. `remote.delegatedEvent` is built by `emit` for a delegated session |
 | `src/prompt.rs` | `RemotePairingRequest.delegator`; `Requester.delegation` |
 | `src/main.rs` | `--delegation` |
 
-- A delegated session is a session like the pairing's own, with its own `session_id` and the delegated `client_id`. Its requests run in the pairing's `JoinSet`; its events go out as `remote.delegatedEvent` through the pairing's output channel. Ending it raises its kill signal, as `unpair_client` does for a pairing.
+- A delegated session is a session like the pairing's own, with its own `session_id` and the delegated `client_id`. Its requests run in the pairing's `JoinSet`; its events go out as `remote.delegatedEvent` through the pairing's output channel, and it shares the pairing's kill signal. Ending it removes its session, so that its later requests give `UNAUTHENTICATED`; the pairing task forgets ended sessions when it next opens one, and closes its open ones when it stops.
 - The pairing task answers `remote.delegated` with the inner request's response, as `local.rs` answers a Core method; the order of checks of Core §8 runs unchanged in the delegated session.
 - Snapshot: the Client record gains an optional `delegation`; private principals are not written. The version stays 1, and a snapshot without the member loads.
 

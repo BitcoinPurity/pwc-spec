@@ -78,6 +78,8 @@ pub struct RemotePairingRequest {
     pub sas: String,
     /// The Client's transport public key, 64 lowercase hex characters.
     pub client_key: String,
+    /// The Client asks to be a delegator, which acts on behalf of websites (REMOTE §4.6).
+    pub delegator: bool,
 }
 
 impl fmt::Display for RemotePairingRequest {
@@ -89,6 +91,12 @@ impl fmt::Display for RemotePairingRequest {
         )?;
         writeln!(f, "  relays: {}", self.relays.join(", "))?;
         writeln!(f, "  transport key: {}", self.client_key)?;
+        if self.delegator {
+            writeln!(
+                f,
+                "  The application will act on behalf of websites. The wallet will trust the website identities it reports, and each website still needs its own permission."
+            )?;
+        }
         write!(
             f,
             "  authentication code: {} (the application shows it after pairing; confirm there that both are the same)",
@@ -97,18 +105,45 @@ impl fmt::Display for RemotePairingRequest {
     }
 }
 
+/// A delegated principal: a website on whose behalf a delegator asks (REMOTE §6.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delegation {
+    /// The origin the delegator reports; the wallet cannot check it.
+    pub origin: String,
+    /// The website runs in a private-browsing context.
+    pub private: bool,
+    /// The delegator's `client_id` and claimed name: the path the request came through.
+    pub via_client_id: Id,
+    pub via_name: Text,
+}
+
 /// The requesting Client as recorded at pairing; its name is a claim.
 #[derive(Debug, Clone)]
 pub struct Requester {
     pub client_id: Id,
     pub claimed_name: Text,
     pub peer: PeerInfo,
-    /// Present for a Client paired over REMOTE; `peer` is then empty.
+    /// Present for a Client paired over REMOTE; `peer` is then empty. For a delegated principal, the
+    /// delegator's.
     pub remote: Option<RemotePeer>,
+    /// Present for a delegated principal; `claimed_name` is then its origin.
+    pub delegation: Option<Delegation>,
 }
 
 impl fmt::Display for Requester {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(d) = &self.delegation {
+            let private = if d.private { ", private browsing" } else { "" };
+            write!(
+                f,
+                "the website \"{}\" (reported by the application{private}; {}; via \"{}\" (claimed by the application, unverified; {}; ",
+                d.origin, self.client_id, d.via_name, d.via_client_id
+            )?;
+            if let Some(r) = &self.remote {
+                write!(f, "another device, transport key {}", r.client_key)?;
+            }
+            return write!(f, "))");
+        }
         write!(
             f,
             "\"{}\" (claimed by the application, unverified; {}; ",

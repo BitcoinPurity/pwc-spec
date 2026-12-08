@@ -46,3 +46,31 @@ async fn the_demo_binary_pairs_from_a_uri_on_standard_input() {
     provider.kill().unwrap();
     let _ = provider.wait();
 }
+
+#[tokio::test]
+async fn the_demo_binary_serves_a_delegator_with_delegation() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay = Relay::start().await;
+    let mut provider = Command::new(env!("CARGO_BIN_EXE_pwc-provider"))
+        .args(["--dir", dir.path().join("run").to_str().unwrap()])
+        .args(["--approve", "auto", "--approve-delay-ms", "50", "--delegation"])
+        .args(["--relay", &relay.url])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut c = RemoteClient::new(&[&relay]).await;
+    c.delegator = true;
+    let mut stdin = provider.stdin.take().unwrap();
+    writeln!(stdin, "{}", c.uri()).unwrap();
+    let paired = c.paired_within(Duration::from_secs(20)).await;
+    assert_eq!(paired["delegator"], true);
+    let opened = c.open_delegate("https://shop.example", false).await;
+    let info = c
+        .delegated_ok(&opened["delegate_id"], "session.getInfo", json!({}))
+        .await;
+    assert_eq!(info["session_id"], opened["session_id"]);
+
+    provider.kill().unwrap();
+    let _ = provider.wait();
+}

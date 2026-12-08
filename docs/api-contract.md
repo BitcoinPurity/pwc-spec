@@ -38,7 +38,7 @@ Other rules:
 
 | Item | Value |
 |---|---|
-| Transport | REMOTE v0.1.0, pairing URI version 1, the Provider side |
+| Transport | REMOTE v0.2.0, pairing URI version 1, the Provider side. Delegation: "Web pages through a browser extension", section 1 |
 | `provider_id` | The id passed to `remote::start`, reported in `remote.paired` |
 | Relays | `wss:` URLs; `ws:` only to `localhost` or a loopback address. 1 to 8 in a list, after duplicates are removed. `remote.paired` announces the relays given to `remote::start` |
 | Event | Kind 27180, tags exactly `[["p", <recipient>]]`, `created_at` the current time, content NIP-44 version 2 |
@@ -68,11 +68,12 @@ Parts: a part is dropped when it is malformed, when its `count` differs from the
 | `remote.updateRelays` | Replaces the Client's relays for this pairing and answers `{}` on the new relays. A list that is not accepted: `INVALID_ARGUMENT`, and the relays stay |
 | `remote.unpair` | Deletes the pairing and revokes the Client's grants, answers `{"unpaired": true}`, then stops listening |
 | Core methods | As in section 3, in the pairing's session |
+| `remote.openDelegate`, `remote.delegated`, `remote.closeDelegate` | "Web pages through a browser extension", section 1 |
 | `local.*` and unknown `remote.*` methods | `UNSUPPORTED_METHOD` |
 
 Other rules:
 
-- A request while 16 requests of the pairing are unanswered: `RATE_LIMITED`. A request with the id of an unanswered request: `-32600`.
+- A request while 16 requests of its session, the pairing's own or a delegated one, or 64 requests of the pairing are unanswered: `RATE_LIMITED`. A request with the id of an unanswered request: `-32600`.
 - A plaintext that is not JSON: `-32700` with `id` `null`. A batch or a message that is not a request: `-32600`. A notification from the Client is ignored.
 - `pwc.event` is sent to a Client holding `events:read`. When the pairing's output buffer (`event_buffer`) is full, the event is dropped.
 - Relay connections: one per pairing and relay. Reconnection after 1 second, doubling to at most 60. A ping every 30 seconds; a connection silent for 90 seconds is replaced, and so is one on which a relay message above 262144 bytes arrives. A connection that is no longer used waits up to 2 seconds for the relay's `OK` to the events it sent, then closes.
@@ -539,9 +540,9 @@ Variants of `Error` and their values:
 | `Error.UnsafeEndpoint`, `Error.Protocol`, `Error.Io` | `e[0]`: the text |
 | The others | None |
 
-# Web pages through a browser extension (planned)
+# Web pages through a browser extension
 
-Planned: nothing in this part is implemented yet. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
+Section 1 is implemented; the other sections are planned. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
 
 ## 1. Delegation in `pwc-provider`
 
@@ -557,7 +558,7 @@ Planned: nothing in this part is implemented yet. Requirements: `input/requireme
 | `remote.openDelegate` | An origin or `kind` that is not of REMOTE §6.2: `INVALID_ARGUMENT`. Otherwise answers `delegate_id`, the delegated `client_id` and a new `session_id` |
 | `remote.delegated` | An inner `local.*` or `remote.*` method: `INVALID_ARGUMENT`. Otherwise the result or error of the inner Core request, evaluated in the delegated session |
 | `remote.closeDelegate` | Answers `{"closed": true}` |
-| `remote.delegatedEvent` | `pwc.event` of a delegated principal holding `events:read`, and `session.expired` to such a principal before its session ends for any reason other than `remote.closeDelegate` |
+| `remote.delegatedEvent` | `pwc.event` of a delegated principal holding `events:read`, and `session.expired` to such a principal before the User's revocation of its origin ends its sessions |
 
 All three methods give `UNSUPPORTED_OPERATION` when delegation is off or the pairing is not a delegator, and `UNAUTHENTICATED` for a `delegate_id` that is unknown or whose session has ended.
 
@@ -566,12 +567,12 @@ Pairing, `Remote::pair(uri)` with `delegator=1`: refused without a prompt when `
 ```rust
 pub struct RemotePairingRequest { /* … */ pub delegator: bool }
 pub struct Requester { /* … */ pub delegation: Option<Delegation> }
-pub struct Delegation { pub origin: Text, pub private: bool, pub via_client_id: Id, pub via_name: Text }
+pub struct Delegation { pub origin: String, pub private: bool, pub via_client_id: Id, pub via_name: Text }
 pub struct PairedClient { /* … */ pub delegator: bool }
-pub struct DelegatedPrincipal { pub client_id: Id, pub origin: Text, pub private: bool }
+pub struct DelegatedPrincipal { pub client_id: Id, pub origin: String, pub private: bool }
 
 provider.delegated_principals(&delegator_client_id);   // Vec<DelegatedPrincipal>; empty for a Client that is not a delegator
-provider.revoke_delegated(&delegated_client_id);       // deletes the principal and its grants, ends its sessions; false if unknown
+provider.revoke_delegated(&delegated_client_id);       // bool: deletes the principal and its grants, ends its sessions; false if not a delegated principal
 provider.unpair_client(&delegator_client_id);          // also deletes all of its delegated principals
 ```
 

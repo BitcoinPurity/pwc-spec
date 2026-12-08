@@ -404,7 +404,7 @@ Lets a web page use a wallet through a browser extension: web page → (BROWSER 
 
 | Item | Decision |
 |---|---|
-| Switch | `Config.delegation`, default `false`. Off: a URI with `delegator=1` is refused before any prompt, `remote.pairingRejected` is sent once and `Remote::pair` fails with `RemoteError::DelegationDisabled`; `remote.openDelegate` gives `UNSUPPORTED_OPERATION` on every pairing. A delegator pairing made while it was on keeps its delegated principals while it is off |
+| Switch | `Config.delegation`, default `false`. Off: a URI with `delegator=1` is refused before any prompt, `remote.pairingRejected` is sent once and `Remote::pair` fails with `RemoteError::DelegationDisabled`; `remote.openDelegate` gives `UNSUPPORTED_OPERATION` on every pairing. A delegator pairing made while it was on keeps its delegated principals while it is off. The demo binary's `--delegation` sets it |
 | Delegated session | One per `remote.openDelegate`, with its own `session_id`, until `remote.closeDelegate`, the revocation of its origin, the end of the pairing or the end of the transport. Not saved |
 | Limits | At most 64 open delegated sessions per pairing; one more gets `RATE_LIMITED`. Unanswered requests: at most 16 per principal (the pairing's own and each delegated session) and 64 per pairing; one more gets `RATE_LIMITED` |
 | Prompt rate | `prompt_limit` applies to each delegated principal, and once more to all delegated principals of one pairing together |
@@ -424,7 +424,7 @@ Lets a web page use a wallet through a browser extension: web page → (BROWSER 
 | Limits | 128 connections, 8 subscriptions per connection, 262144 bytes per relay message, the largest that `pwc-relay` accepts. A connection over the limit is refused at the handshake with HTTP 503; a message over the size limit closes its connection |
 | Origin | A handshake whose `Origin` is `null`, or whose scheme is `http` or `https`, gets HTTP 403. No `Origin`, or the origin of a browser extension, is accepted |
 | Dependencies | tokio, tokio-tungstenite 0.30 (already in the tree, server side, no TLS), serde_json |
-| Demo binary | `--loopback-relay` starts the relay on port 27180, `--loopback-relay-port N` on another, and adds its URL to the REMOTE relays; REMOTE then starts without `--relay` too. `--delegation` sets `Config.delegation` |
+| Demo binary | `--loopback-relay` starts the relay on port 27180, `--loopback-relay-port N` on another, and adds its URL to the REMOTE relays; REMOTE then starts without `--relay` too |
 | Listeners | The process opens a TCP listener only when the loopback relay is started, and then only that one. LOCAL never listens on TCP (L-28) |
 | Tests | The plain relay of `pwc-provider/tests/common/remote.rs`, which the tests of `pwc-client` and `pwc-client-ffi` include, and the relay of `remote_peer` become the loopback relay. The relays that misbehave on purpose (slow, refusing, rate-limiting, requiring NIP-42) stay in the tests |
 
