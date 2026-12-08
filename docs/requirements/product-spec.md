@@ -247,7 +247,7 @@ Keeping a pairing:
 
 # Web pages through a browser extension
 
-Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestones 1 to 4 are implemented; milestone 5 is planned. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
+Kept consistent with `input/requirements.md`, "Web pages through a browser extension over REMOTE". Milestones 1 to 5 are implemented. A web page uses a wallet through a browser extension, which is a REMOTE Client paired as a delegator (PWC-TRANSPORT-BROWSER-001 v0.2.0 §7). The extension itself is not a deliverable of this repository.
 
 ## 1. Deliverables
 
@@ -259,6 +259,7 @@ Kept consistent with `input/requirements.md`, "Web pages through a browser exten
 | Demo binary options | 2 | `--loopback-relay` and `--loopback-relay-port N` |
 | Java Provider SDK 0.4.0 | 3 | Milestones 1 and 2 from Java |
 | Package `pwc-client-js` | 4 | `pwc-client-js/`: a REMOTE Client in TypeScript, delegator operations included, for web pages, Manifest V3 service workers and Node.js 22 or later. Marked `private`, not published |
+| Documents | 5 | PWC-CLIENT-GUIDE-001 §5.2, a browser extension over REMOTE, quoting `pwc-client-js/examples/guide.ts`; the demo Provider and that example in the test kit of PWC-CONFORMANCE-001 §3 and §4 |
 
 ## 2. Features
 
@@ -298,4 +299,5 @@ The delegation switch, the delegator flag of the pairing prompt, the origin and 
 - Milestone 2: R-34 to R-38, and pairing and requests between `pwc-client` and `pwc-provider` through the relay. The tests that used the plain test relay, and `remote_peer`, use the loopback relay; a recording relay of the tests remains for those that look at what a relay accepted. A new CI job `loopback-relay`.
 - Milestone 3: the Java tests start and stop a loopback relay and pair through it with `remote_peer --delegator`, which opens a delegated session, has a permission request prompted with its origin, and closes it; every new method of the SDK; the demo program with `--delegation` and `--loopback-relay-port`. The existing `java-sdk` jobs run them on the four platforms; the tests that start the demo program are skipped on Windows, where it has no `--dir`.
 - Milestone 4: the test kit's vectors, the official NIP-44 vectors, the Client tests R-01, R-02, R-04, R-13, R-16, R-17, R-26 and the Client side of R-33, and end-to-end tests through the loopback relay against the Rust demo binary. A new CI job `client-js`.
+- Milestone 5: the example of PWC-CLIENT-GUIDE-001 §5.2 runs against the Rust demo binary in the `client-js` job, which also checks that the guide quotes it as it is.
 - BROWSER tests B-01 to B-21 need a browser and an extension and are not run here.

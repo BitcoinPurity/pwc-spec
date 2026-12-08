@@ -65,6 +65,8 @@ The kit is distributed with the specifications. Paths are relative to the root o
 | `pwc-testkit/local_runner.py` | Automated LOCAL tests against a running Provider (§5.2) |
 | `pwc-testkit/mock_local_provider.py`, `pwc_local_client.py` | Mock Provider and minimal Client, for testing Clients and the runner itself |
 | `pwc-testkit/example_local_client.py` | The example of PWC-CLIENT-GUIDE-001 §4 |
+| `pwc-provider/`, binary `pwc-provider` | Demo Provider for testing REMOTE Clients: `--loopback-relay` runs a loopback relay (REMOTE §5.7) and pairs through it, `--delegation` accepts delegator pairings, `--approve auto` approves every prompt |
+| `pwc-client-js/examples/guide.ts`, `test/guide.test.ts` | The example of PWC-CLIENT-GUIDE-001 §5.2, and the test that runs it against the demo Provider |
 
 ## 4. Running the kit
 
@@ -76,6 +78,14 @@ python3 pwc-testkit/local_runner.py --socket <endpoint> --pair [--allow-destruct
 ```
 
 The scripts need Python 3.10 or later; the schema check also needs the `jsonschema` and `referencing` packages. Against the mock Provider, `local_runner.py` passes all 16 automatable tests and lists the remaining 12 as `manual`.
+
+```text
+(cd pwc-provider && cargo build --bin pwc-provider)
+pwc-provider/target/debug/pwc-provider --approve auto --delegation --loopback-relay
+(cd pwc-client-js && npm ci && npm test)
+```
+
+The demo Provider needs a Rust toolchain. Started as above, it prints the address of its loopback relay and pairs with the REMOTE Client whose `pwc-remote://` URI is written on its standard input, printing the SAS. It approves every pairing and request, so it serves for tests only. `npm test` needs Node.js 22 or later and the demo Provider built as above, which it starts itself: it runs the tests of `pwc-client-js` and the example of PWC-CLIENT-GUIDE-001 §5.2.
 
 ## 5. Test procedures
 
@@ -154,7 +164,7 @@ A report supporting a claim MUST contain no `skip` or `manual` outcomes: every s
 ### A.1 Changes from v0.1.0
 
 - **Classes:** added P-REMOTE-DELEGATION, P-LOOPBACK-RELAY and C-REMOTE-DELEGATION; P-REMOTE and C-REMOTE include R-33; X-BRIDGE is an extension that is a REMOTE delegator Client, without a bridge host; removed P-LOCAL-DELEGATION, whose tests LOCAL v0.2.0 removed.
-- **Test kit:** the transport schemas and the registry carry the new versions. `local_runner.py` 0.2.0 runs the tests of LOCAL v0.2.0 and no longer lists the delegation tests it removed; the mock Provider and the minimal Client no longer send `delegation` and `delegator`.
+- **Test kit:** the transport schemas and the registry carry the new versions. `local_runner.py` 0.2.0 runs the tests of LOCAL v0.2.0 and no longer lists the delegation tests it removed; the mock Provider and the minimal Client no longer send `delegation` and `delegator`. The demo Provider of `pwc-provider`, for testing REMOTE Clients through a loopback relay, and the example of PWC-CLIENT-GUIDE-001 §5.2 with its test join the kit.
 
 ---
 

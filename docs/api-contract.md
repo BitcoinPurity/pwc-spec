@@ -542,7 +542,7 @@ Variants of `Error` and their values:
 
 # Web pages through a browser extension
 
-Sections 1 to 3 are implemented; the other sections are planned. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
+Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
 
 ## 1. Delegation in `pwc-provider`
 

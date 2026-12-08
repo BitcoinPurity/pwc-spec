@@ -371,7 +371,7 @@ Asynchronous methods are exported with UniFFI's Tokio support: the library runs 
 
 # Web pages through a browser extension
 
-Sections 1 to 3 are implemented; the other sections are the planned design. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
+Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE".
 
 ```text
 web page ──BROWSER page interface──► extension (pwc-client-js, delegator pairing)
@@ -434,14 +434,17 @@ pwc-client-js/
 │   ├── invitation.ts invitation, answer, SAS, confirmation
 │   ├── pairing.ts    requests, Core methods, remote.* methods, events, delegated sessions
 │   └── errors.ts     PwcError and the library's own errors
+├── examples/
+│   └── guide.ts      the example of PWC-CLIENT-GUIDE-001 §5.2: pairing once, a delegated session per document
 └── test/            node:test: vectors, a scripted Provider, end to end against the Rust demo binary
     ├── vectors/      the official NIP-44 version 2 vectors; an event signed by pwc-provider
     ├── fake-socket.ts a WebSocket whose relay side a test scripts
-    └── scripted.ts   relays and a Provider scripted in the tests, a storage in memory
+    ├── scripted.ts   relays and a Provider scripted in the tests, a storage in memory
+    └── demo.ts       the Rust demo binary with its loopback relay, for the end-to-end tests and the guide's example
 ```
 
 - Records in `Storage`: `pwc/index` lists the invitations and pairings; `pwc/invitation/<key>` and `pwc/pairing/<key>`, named by the Client's transport public key, hold one each. An invitation keeps the wallet's answer once it arrived, so that a restart shows the same SAS; a pairing keeps the fields of `remote.paired`, its relays, a relay change not yet acknowledged, the event ids of the last 600 seconds and the open delegated sessions. Changes to one storage are made one at a time, so the index stays whole.
 
 - Every state change goes to `Storage` first and takes effect outside afterwards, so that a process ended at any point resumes in a state the Provider agrees with. `resume(storage)` reads the records, opens the connections and continues.
 - `pairing.ts` keeps the outstanding requests in memory only: after a restart the caller repeats them with the same `idempotency_key`.
-- The tests compile with `tsc` and run with `node --test`; the end-to-end tests start the Rust demo binary on a free port of the loopback relay.
+- The sources and the examples compile with `tsc`; the tests run with `node --test`. The end-to-end tests and the test of the guide's example start the Rust demo binary on a free port of the loopback relay; the latter also checks that PWC-CLIENT-GUIDE-001 §5.2 quotes the example as it is.
