@@ -31,7 +31,8 @@ export type InvitationRecord = {
   answer?: Answer;
 };
 
-function paired(params: Record<string, unknown>): Paired | undefined {
+// `delegator` counts only for an invitation that asked for it.
+function paired(params: Record<string, unknown>, delegator: boolean): Paired | undefined {
   const { client_id, session_id, pwc_version, provider_id, provider, max_message_bytes } = params;
   if (
     !isId(client_id) ||
@@ -61,7 +62,7 @@ function paired(params: Record<string, unknown>): Paired | undefined {
     provider: { name: provider.name, version: provider.version },
     relays,
     max_message_bytes: max_message_bytes as number,
-    ...(params.delegator === true ? { delegator: true as const } : {}),
+    ...(delegator && params.delegator === true ? { delegator: true as const } : {}),
   };
 }
 
@@ -185,7 +186,7 @@ export class Invitation {
       void this.#end(new PwcError("USER_REJECTED", "The wallet refused the pairing."));
       return;
     }
-    const p = v.method === "remote.paired" ? paired(v.params) : undefined;
+    const p = v.method === "remote.paired" ? paired(v.params, this.#record.delegator) : undefined;
     if (!p) {
       return;
     }
@@ -222,6 +223,7 @@ export class Invitation {
       paired: answer.paired,
       client_relays: this.#record.relays,
       seen: this.#inbox.seen(),
+      delegates: {},
     };
   }
 

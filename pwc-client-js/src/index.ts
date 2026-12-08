@@ -5,7 +5,7 @@ import { deleteRecord, listRecords, loadRecord, type Storage } from "./storage.t
 
 export { ClientError, PwcError, RpcError, type ClientErrorCode } from "./errors.ts";
 export { Comparison, Invitation, type InvitationOptions } from "./invitation.ts";
-export { Pairing, type PwcEvent } from "./pairing.ts";
+export { Pairing, type Delegate, type DelegatePrincipal, type PwcEvent } from "./pairing.ts";
 export type { Storage } from "./storage.ts";
 
 /** The open invitations and the pairings of `storage`, which listen on their relays again. */

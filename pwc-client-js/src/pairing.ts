@@ -1,10 +1,10 @@
 // An established pairing (REMOTE §4.5 to §8): requests, events and the methods of this profile.
 import { fromHex, randomBytes, toHex } from "./crypto.ts";
-import { ClientError, rpcError, unavailable } from "./errors.ts";
+import { ClientError, PwcError, rpcError, unavailable } from "./errors.ts";
 import { Listening, RelayConnection } from "./relay.ts";
 import { deleteRecord, saveRecord, type Storage } from "./storage.ts";
 import { relayList } from "./uri.ts";
-import { Inbox, isObject, split, TransportKey } from "./wire.ts";
+import { Inbox, isId, isObject, split, TransportKey } from "./wire.ts";
 
 const RESPONSE_WINDOW = 30_000;
 const encoder = new TextEncoder();
@@ -21,6 +21,14 @@ export type Paired = {
   delegator?: true;
 };
 
+/** The principal of a delegated session (REMOTE §6.2). */
+export type DelegatePrincipal = { kind: "web_origin"; origin: string; private: boolean };
+
+/** An open delegated session. */
+export type Delegate = { delegateId: string; clientId: string; sessionId: string; principal: DelegatePrincipal };
+
+type DelegateRecord = { client_id: string; session_id: string; principal: DelegatePrincipal };
+
 export type PairingRecord = {
   secret_key: string;
   provider_key: string;
@@ -29,6 +37,7 @@ export type PairingRecord = {
   /** Relays of a `remote.updateRelays` not yet acknowledged; the wallet may already use them. */
   pending_relays?: string[];
   seen: [number, string][];
+  delegates: Record<string, DelegateRecord>;
 };
 
 /** Core §4.8. */
@@ -121,6 +130,7 @@ export class Pairing {
   #updating: Promise<unknown> = Promise.resolve();
   #closed = false;
   readonly #listeners = new Set<(event: PwcEvent) => void>();
+  readonly #delegatedListeners = new Set<(delegateId: string, event: PwcEvent) => void>();
 
   constructor(storage: Storage, id: string, record: PairingRecord, inbox?: Inbox, listening?: Listening) {
     this.id = id;
@@ -188,9 +198,69 @@ export class Pairing {
     );
   }
 
+  /** The open delegated sessions, kept in the storage. */
+  get delegates(): Delegate[] {
+    return Object.entries(this.#record.delegates).map(([delegateId, d]) => ({
+      delegateId,
+      clientId: d.client_id,
+      sessionId: d.session_id,
+      principal: d.principal,
+    }));
+  }
+
+  /** Opens a delegated session for a website; it is saved before its `delegateId` is returned. */
+  openDelegate(principal: DelegatePrincipal): Promise<Omit<Delegate, "principal">> {
+    if (!this.delegator) {
+      return Promise.reject(new ClientError("not_delegator", "The wallet did not accept this pairing as a delegator."));
+    }
+    return this.#call("remote.openDelegate", { principal }, (r) => {
+      const v = result(r);
+      if (!isObject(v) || !isId(v.delegate_id) || !isId(v.client_id) || !isId(v.session_id)) {
+        throw new ClientError("invalid_response", "remote.openDelegate returned an invalid result");
+      }
+      this.#record.delegates[v.delegate_id] = { client_id: v.client_id, session_id: v.session_id, principal };
+      return { delegateId: v.delegate_id, clientId: v.client_id, sessionId: v.session_id };
+    }) as Promise<Omit<Delegate, "principal">>;
+  }
+
+  /** Performs a Core method as the website of a delegated session. */
+  delegated(delegateId: string, method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    return this.#call("remote.delegated", { delegate_id: delegateId, method, params }, (r) =>
+      this.#forgetIfUnknown(delegateId, r),
+    );
+  }
+
+  async closeDelegate(delegateId: string): Promise<void> {
+    await this.#call("remote.closeDelegate", { delegate_id: delegateId }, (r) => {
+      const v = this.#forgetIfUnknown(delegateId, r);
+      if (!isObject(v) || v.closed !== true) {
+        throw new ClientError("invalid_response", "remote.closeDelegate did not return closed: true");
+      }
+      delete this.#record.delegates[delegateId];
+    });
+  }
+
+  /** Calls `listener` with each event of a delegated session; returns the function that stops it. */
+  onDelegatedEvent(listener: (delegateId: string, event: PwcEvent) => void): () => void {
+    this.#delegatedListeners.add(listener);
+    return () => this.#delegatedListeners.delete(listener);
+  }
+
   /** Stops the connections, as when the process ends; the storage keeps the pairing. */
   close() {
     this.#shutdown(closed());
+  }
+
+  // The wallet no longer knows the session: the application opens a new one (REMOTE §6.2).
+  #forgetIfUnknown(delegateId: string, r: Response): unknown {
+    try {
+      return result(r);
+    } catch (e) {
+      if (e instanceof PwcError && e.code === "UNAUTHENTICATED") {
+        delete this.#record.delegates[delegateId];
+      }
+      throw e;
+    }
   }
 
   #connect(urls: string[]): RelayConnection[] {
@@ -273,16 +343,9 @@ export class Pairing {
       (r) => {
         this.#candidate = undefined;
         delete this.#record.pending_relays;
-        const value = (() => {
-          try {
-            return result(r);
-          } catch (e) {
-            candidate.close();
-            throw e;
-          }
-        })();
-        if (!isObject(value) || Object.keys(value).length > 0) {
+        if ("error" in r || !isObject(r.result) || Object.keys(r.result).length > 0) {
           candidate.close();
+          result(r);
           throw new ClientError("invalid_response", "remote.updateRelays did not return {}");
         }
         this.#listening.close();
@@ -346,6 +409,7 @@ export class Pairing {
     }
     const params = v.params;
     let event: PwcEvent | undefined;
+    let delegated: [string, PwcEvent] | undefined;
     if (v.method === "remote.relaysChanged" && isObject(params)) {
       try {
         const urls = relayList(params.relays);
@@ -372,10 +436,25 @@ export class Pairing {
         return;
       }
       event = params;
+    } else if (v.method === "remote.delegatedEvent" && isObject(params) && isEvent(params.event)) {
+      const id = params.delegate_id;
+      const d = typeof id === "string" ? this.#record.delegates[id] : undefined;
+      if (!d) {
+        return;
+      }
+      const e = params.event;
+      // session.expired precedes the end of a delegated session.
+      if (e.event_type === "session.expired" && isObject(e.payload) && e.payload.session_id === d.session_id) {
+        delete this.#record.delegates[id as string];
+      }
+      delegated = [id as string, e];
     }
     await this.#save();
     if (event) {
       this.#emit(this.#listeners, event);
+    }
+    if (delegated) {
+      this.#emit(this.#delegatedListeners, ...delegated);
     }
   }
 

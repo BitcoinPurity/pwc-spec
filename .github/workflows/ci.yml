@@ -136,6 +136,42 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
 
+  client-js:
+    name: JavaScript Client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # A private CARGO_HOME, as in the provider job.
+      - run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+      # One step with the toolchain's own programs and a private CARGO_HOME, as in the client job. Node.js 22 comes
+      # from nodejs.org, checked against its list of SHA-256 sums: actions/setup-node, like actions/setup-python,
+      # needs a GitHub workflow token. The end-to-end tests run the demo binary of pwc-provider with its loopback
+      # relay, so it is built first.
+      - run: |
+          toolchain="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.97.0-$(uname -m)-unknown-linux-gnu/bin"
+          test -x "$toolchain/cargo"
+          export PATH="$toolchain:$PATH"
+          export CARGO_HOME="$(mktemp -d)"
+          node="$(mktemp -d)"
+          trap 'rm -rf "$CARGO_HOME" "$node"' EXIT
+          case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac
+          dist=https://nodejs.org/dist/latest-v22.x
+          curl -fsSL "$dist/SHASUMS256.txt" -o "$node/SHASUMS256.txt"
+          tarball="$(grep -o "node-v22\.[0-9.]*-linux-$arch\.tar\.gz" "$node/SHASUMS256.txt" | head -n 1)"
+          curl -fsSL "$dist/$tarball" -o "$node/$tarball"
+          (cd "$node" && grep " $tarball\$" SHASUMS256.txt | sha256sum -c -)
+          tar -xzf "$node/$tarball" -C "$node" --strip-components 1
+          export PATH="$node/bin:$PATH"
+          echo "cargo: $(command -v cargo), node: $(node --version)"
+          (cd pwc-provider && cargo build --locked --bin pwc-provider)
+          cd pwc-client-js
+          npm ci
+          npm run typecheck
+          npm test
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
