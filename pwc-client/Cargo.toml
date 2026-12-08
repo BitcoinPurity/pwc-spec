@@ -32,6 +32,7 @@ bitcoin = { version = ">=0.32.8, <0.32.100", features = ["serde", "secp-recovery
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 jsonschema = { version = "0.30", default-features = false }
+pwc-loopback-relay = { path = "../pwc-loopback-relay" }
 pwc-provider = { path = "../pwc-provider" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

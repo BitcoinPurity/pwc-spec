@@ -2,12 +2,13 @@
 name = "pwc-provider"
 version = "0.1.0"
 edition = "2021"
-description = "PWC Provider: Core v0.2.1 over the LOCAL and REMOTE transports v0.1.0"
+description = "PWC Provider: Core v0.2.1 over the LOCAL and REMOTE transports v0.2.0"
 license = "MIT"
 publish = false
 
 [dependencies]
 pwc-relay = { path = "../pwc-relay" }
+pwc-loopback-relay = { path = "../pwc-loopback-relay" }
 base64 = "0.22"
 bitcoin = { version = ">=0.32.8, <0.32.100", features = ["serde", "secp-recovery", "rand-std"] }
 getrandom = "0.2"

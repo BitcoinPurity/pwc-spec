@@ -1,5 +1,5 @@
-//! A Nostr relay and a REMOTE Client for the tests (PWC-TRANSPORT-REMOTE-001 v0.2.0). The example program
-//! `remote_peer` uses them too.
+//! Relays and a REMOTE Client for the tests (PWC-TRANSPORT-REMOTE-001 v0.2.0). The example program `remote_peer`
+//! uses them too.
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -14,6 +14,7 @@ use nostr::key::{Keys, PublicKey};
 use nostr::nips::nip42::ClientAuthentication;
 use nostr::nips::nip44;
 use nostr::types::{RelayUrl, Timestamp};
+use pwc_loopback_relay::{LoopbackConfig, LoopbackRelay};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc};
@@ -52,7 +53,7 @@ struct RelayState {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
-    Plain,
+    Recording,
     RequireAuth,
     Slow,
     Refusing,
@@ -62,23 +63,48 @@ enum Mode {
 /// How long a slow relay takes to handle an event; a subscription takes it twice as long.
 const SLOW: Duration = Duration::from_millis(300);
 
-/// A relay on a loopback port that stores nothing: it sends each event to the subscriptions that match it.
+/// A relay on a loopback port: the loopback relay of `pwc-loopback-relay`, or a relay of the tests that records
+/// what it accepted or misbehaves on purpose. None stores events for later subscriptions: each event goes to the
+/// subscriptions that match it at that moment.
 pub struct Relay {
     pub url: String,
-    state: Arc<RelayState>,
-    task: JoinHandle<()>,
+    kind: RelayKind,
+}
+
+enum RelayKind {
+    Loopback(LoopbackRelay),
+    Test {
+        state: Arc<RelayState>,
+        task: JoinHandle<()>,
+    },
 }
 
 impl Drop for Relay {
     fn drop(&mut self) {
-        self.task.abort();
-        let _ = self.state.kill.send(());
+        if let RelayKind::Test { state, task } = &self.kind {
+            task.abort();
+            let _ = state.kill.send(());
+        }
     }
 }
 
 impl Relay {
+    /// The loopback relay, on a free port.
     pub async fn start() -> Relay {
-        Self::run(Mode::Plain).await
+        let config = LoopbackConfig {
+            port: 0,
+            ..LoopbackConfig::default()
+        };
+        let relay = LoopbackRelay::start(config).await.unwrap();
+        Relay {
+            url: relay.url().to_string(),
+            kind: RelayKind::Loopback(relay),
+        }
+    }
+
+    /// A relay that keeps every event it accepted, for `events`, and whose connections `drop_connections` closes.
+    pub async fn recording() -> Relay {
+        Self::run(Mode::Recording).await
     }
 
     /// A relay that handles each event and subscription some time after it arrived, and not at all if the
@@ -122,22 +148,32 @@ impl Relay {
                 }
             }
         });
-        Relay { url, state, task }
+        Relay {
+            url,
+            kind: RelayKind::Test { state, task },
+        }
+    }
+
+    fn state(&self) -> &RelayState {
+        match &self.kind {
+            RelayKind::Test { state, .. } => state,
+            RelayKind::Loopback(_) => panic!("the loopback relay keeps nothing; use Relay::recording()"),
+        }
     }
 
     /// Every event the relay accepted, in order.
     pub fn events(&self) -> Vec<Value> {
-        self.state.log.lock().unwrap().clone()
+        self.state().log.lock().unwrap().clone()
     }
 
     /// How many events a rate-limiting relay refused.
     pub fn refusals(&self) -> usize {
-        self.state.refused.lock().unwrap().len()
+        self.state().refused.lock().unwrap().len()
     }
 
     /// Closes every open connection; the relay keeps accepting new ones.
     pub fn drop_connections(&self) {
-        let _ = self.state.kill.send(());
+        let _ = self.state().kill.send(());
     }
 }
 

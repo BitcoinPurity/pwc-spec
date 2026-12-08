@@ -1,4 +1,5 @@
-//! A relay and a REMOTE Client in one process, to try a Provider by hand and for the tests of the Java SDK.
+//! A loopback relay (`pwc-loopback-relay`) and a REMOTE Client in one process, to try a Provider by hand and for
+//! the tests of the Java SDK.
 //!
 //! Usage: remote_peer [--expect-refusal] [--relay URL]
 //!

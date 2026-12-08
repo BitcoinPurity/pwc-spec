@@ -20,7 +20,7 @@ use std::time::Duration;
 #[tokio::test]
 async fn compare_wallet_display_call_core_change_relays_and_unpair() {
     let relay = Relay::with_auth().await;
-    let replacement = Relay::start().await;
+    let replacement = Relay::recording().await;
     let urls = vec![relay.url.clone()];
     let (provider, mut prompts) = Provider::new(Arc::new(MemoryBackend::demo()), Config::default());
     let remote = pwc_provider::remote::start(provider, "wallet", &urls).unwrap();
@@ -106,7 +106,7 @@ async fn publish_event(relay: &Relay, event: &nostr::event::Event) {
 #[tokio::test]
 async fn wrong_secret_ignored_first_valid_author_pinned_and_relays_changed() {
     let relay = Relay::start().await;
-    let replacement = Relay::start().await;
+    let replacement = Relay::recording().await;
     let o = offer(&relay).await;
     let (first, other) = (Keys::generate(), Keys::generate());
     deliver(&relay, &other, &o.key, paired("wrong", &relay)).await;
@@ -168,7 +168,7 @@ async fn wrong_secret_ignored_first_valid_author_pinned_and_relays_changed() {
 
 #[tokio::test]
 async fn mismatch_refusal_and_expired_invitation_send_no_rpc() {
-    let relay = Relay::start().await;
+    let relay = Relay::recording().await;
     let peer = Keys::generate();
     let o = offer(&relay).await;
     deliver(&relay, &peer, &o.key, paired(&o.secret, &relay)).await;
@@ -318,7 +318,7 @@ async fn restored_pairing_keeps_relay_changes_and_replay_window() {
     let store = RemotePairingStore::new(dir.path().join("slot"), &[86; 32]);
     let client_relay = Relay::start().await;
     let old = Relay::start().await;
-    let current = Relay::start().await;
+    let current = Relay::recording().await;
     let o = offer(&client_relay).await;
     let peer = Keys::generate();
     deliver(&client_relay, &peer, &o.key, paired(&o.secret, &old)).await;

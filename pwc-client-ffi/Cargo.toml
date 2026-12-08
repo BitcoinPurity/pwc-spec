@@ -25,6 +25,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 getrandom = "0.2"
 jsonschema = { version = "0.30", default-features = false }
 nostr = { version = "0.45", default-features = false, features = ["std", "nip44", "os-rng"] }
+pwc-loopback-relay = { path = "../pwc-loopback-relay" }
 pwc-provider = { path = "../pwc-provider" }
 serde_json = "1"
 tempfile = "3"

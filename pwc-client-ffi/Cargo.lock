@@ -1391,12 +1391,23 @@ dependencies = [
  "jsonschema",
  "nostr",
  "pwc-client",
+ "pwc-loopback-relay",
  "pwc-provider",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
  "uniffi",
+]
+
+[[package]]
+name = "pwc-loopback-relay"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -1411,6 +1422,7 @@ dependencies = [
  "nostr",
  "parking_lot",
  "percent-encoding",
+ "pwc-loopback-relay",
  "pwc-relay",
  "serde",
  "serde_json",

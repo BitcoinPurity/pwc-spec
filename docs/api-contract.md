@@ -542,7 +542,7 @@ Variants of `Error` and their values:
 
 # Web pages through a browser extension
 
-Section 1 is implemented; the other sections are planned. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
+Sections 1 and 2 are implemented; the other sections are planned. Requirements: `input/requirements.md`, "Web pages through a browser extension over REMOTE". Field definitions are those of `specs/PWC-Transport-Remote-v0.2.0-EN.md` §4.6, §5.7 and §6.2.
 
 ## 1. Delegation in `pwc-provider`
 
@@ -601,6 +601,7 @@ relay.close().await;                                                   // or dro
 | `REQ` over `max_subscriptions` | `CLOSED`, reason `error:` |
 | `EVENT` of kind 27180 | `OK` true; forwarded to the matching subscriptions open at that moment |
 | `REQ` accepted | `EOSE` at once |
+| An `EVENT` without an id, a `REQ` without a subscription id of 1 to 64 characters, or another message | `NOTICE` |
 
 `start` fails when the port is taken; the demo binary then reports it and stops.
 

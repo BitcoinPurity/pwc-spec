@@ -426,7 +426,7 @@ Lets a web page use a wallet through a browser extension: web page → (BROWSER 
 | Dependencies | tokio, tokio-tungstenite 0.30 (already in the tree, server side, no TLS), serde_json |
 | Demo binary | `--loopback-relay` starts the relay on port 27180, `--loopback-relay-port N` on another, and adds its URL to the REMOTE relays; REMOTE then starts without `--relay` too |
 | Listeners | The process opens a TCP listener only when the loopback relay is started, and then only that one. LOCAL never listens on TCP (L-28) |
-| Tests | The plain relay of `pwc-provider/tests/common/remote.rs`, which the tests of `pwc-client` and `pwc-client-ffi` include, and the relay of `remote_peer` become the loopback relay. The relays that misbehave on purpose (slow, refusing, rate-limiting, requiring NIP-42) stay in the tests |
+| Tests | The plain relay of `pwc-provider/tests/common/remote.rs`, which the tests of `pwc-client` and `pwc-client-ffi` include, and the relay of `remote_peer` become the loopback relay. The relays that misbehave on purpose (slow, refusing, rate-limiting, requiring NIP-42) stay in the tests, and so does a recording relay for the tests that look at the events a relay accepted or close its connections, which the loopback relay, keeping nothing, cannot serve |
 
 ### 2.4 Milestone 3: Java Provider SDK 0.4.0
 

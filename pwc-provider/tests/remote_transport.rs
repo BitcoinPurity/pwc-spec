@@ -28,8 +28,11 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
+    setup_on(Relay::start().await).await
+}
+
+async fn setup_on(relay: Relay) -> Setup {
     let h = Harness::start(Config::default()).await;
-    let relay = Relay::start().await;
     let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&relay.url)).unwrap();
     Setup { h, relay, remote }
 }
@@ -353,7 +356,7 @@ async fn a_connection_pauses_after_a_relay_refused_an_event_as_rate_limited() {
 #[tokio::test]
 async fn an_event_that_another_relay_accepted_is_not_sent_again() {
     let mut h = Harness::start(Config::default()).await;
-    let (own, plain) = (Relay::start().await, Relay::start().await);
+    let (own, plain) = (Relay::start().await, Relay::recording().await);
     let limiting = Relay::rate_limiting(Duration::from_secs(20)).await;
     let remote = remote::start(h.provider.clone(), PROVIDER_ID, std::slice::from_ref(&own.url)).unwrap();
     let mut c = RemoteClient::new(&[&plain, &limiting]).await;
@@ -446,7 +449,7 @@ async fn remote_methods_and_json_rpc_errors() {
 
 #[tokio::test]
 async fn update_relays_moves_the_providers_messages_to_the_new_relays() {
-    let mut s = setup().await;
+    let mut s = setup_on(Relay::recording().await).await;
     let mut c = client(&mut s).await;
     for relays in [
         json!([]),
@@ -461,7 +464,7 @@ async fn update_relays_moves_the_providers_messages_to_the_new_relays() {
     }
     assert_eq!(c.fails("remote.updateRelays", json!({})).await, "INVALID_ARGUMENT");
 
-    let second = Relay::start().await;
+    let second = Relay::recording().await;
     c.listen(&second.url).await;
     let before = second.events().len();
     assert_eq!(
@@ -547,7 +550,7 @@ async fn r07_events_outside_the_time_window_are_dropped() {
 #[tokio::test]
 async fn r08_an_event_delivered_twice_is_processed_once() {
     let mut h = Harness::start(Config::default()).await;
-    let (a, b) = (Relay::start().await, Relay::start().await);
+    let (a, b) = (Relay::recording().await, Relay::recording().await);
     let remote = remote::start(h.provider.clone(), PROVIDER_ID, &[a.url.clone(), b.url.clone()]).unwrap();
     let mut c = RemoteClient::new(&[&a]).await;
     let (_, p) = pair(&mut h, &remote, &mut c).await;
@@ -756,7 +759,7 @@ async fn a_relay_that_requires_nip42_authentication() {
 
 #[tokio::test]
 async fn a_lost_relay_connection_is_made_again() {
-    let mut s = setup().await;
+    let mut s = setup_on(Relay::recording().await).await;
     let mut c = client(&mut s).await;
     s.relay.drop_connections();
     tokio::time::sleep(Duration::from_millis(100)).await;
