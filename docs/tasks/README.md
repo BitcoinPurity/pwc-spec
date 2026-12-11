@@ -136,3 +136,15 @@ Requirements: `input/requirements.md`, "Node.js Provider SDK". Tests are `node:t
 | [TASK-NODE-003](TASK-NODE-003.md) | JavaScript wallet backends | Done |
 | [TASK-NODE-004](TASK-NODE-004.md) | REMOTE server, delegation and the loopback relay | Done |
 | [TASK-NODE-005](TASK-NODE-005.md) | Demo program, package and CI | Done |
+
+# React Native Provider SDK (pwc-provider-rn)
+
+Requirements: `input/requirements.md`, "React Native Provider SDK". Tests are `node:test` tests in `pwc-provider-rn/test/`, run with `tsx` on Node.js over the `napi` bindings; the end-to-end tests pair `pwc-client-js` with the Provider through the loopback relay of `rust/examples/loopback_relay.rs`.
+
+| Task | Title | Status |
+|---|---|---|
+| [TASK-RN-001](TASK-RN-001.md) | Package scaffold, binding crate and in-memory backend | To do |
+| [TASK-RN-002](TASK-RN-002.md) | Provider, configuration, state and prompt delivery | To do |
+| [TASK-RN-003](TASK-RN-003.md) | REMOTE server and the four prompt kinds | To do |
+| [TASK-RN-004](TASK-RN-004.md) | TypeScript wallet backends and delegation | To do |
+| [TASK-RN-005](TASK-RN-005.md) | Android and iOS libraries, the package and CI | To do |
