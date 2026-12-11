@@ -124,3 +124,15 @@ The tests are in `pwc-client-js/test/`. R-12 end to end: a request repeated with
 | [TASK-JS-002](TASK-JS-002.md) | Events, parts and relay connections | R-33 (Client side); REMOTE §5.2 to §5.6 (Client side) | Done |
 | [TASK-JS-003](TASK-JS-003.md) | Invitation, pairing, requests, events and resume | R-01, R-02, R-04, R-13, R-16, R-17 | Done |
 | [TASK-JS-004](TASK-JS-004.md) | Delegator operations, end to end against the Rust Provider, and CI | R-26; R-12 end to end | Done |
+
+# C++ Provider SDK (pwc-provider-cpp)
+
+Requirements: `input/requirements.md`, "C++ Provider SDK". Tests are GoogleTest tests in `pwc-provider-cpp/tests/`; `ForwardingBackend` is a C++ backend over the in-memory one, and `DemoTest` runs `pwc-testkit/local_runner.py` against the C++ demo program.
+
+| Task | Title | Status |
+|---|---|---|
+| [TASK-CPP-001](TASK-CPP-001.md) | C++ SDK scaffold, C interface and configuration | Done |
+| [TASK-CPP-002](TASK-CPP-002.md) | Provider, LOCAL server, prompts and the in-memory backend from C++ | Done |
+| [TASK-CPP-003](TASK-CPP-003.md) | C++ wallet backends, signing prompts, events and state | Done |
+| [TASK-CPP-004](TASK-CPP-004.md) | REMOTE, delegation and the loopback relay from C++ | Done |
+| [TASK-CPP-005](TASK-CPP-005.md) | C++ demo program and CI | Done |

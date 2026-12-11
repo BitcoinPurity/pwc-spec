@@ -448,3 +448,90 @@ pwc-client-js/
 - Every state change goes to `Storage` first and takes effect outside afterwards, so that a process ended at any point resumes in a state the Provider agrees with. `resume(storage)` reads the records, opens the connections and continues.
 - `pairing.ts` keeps the outstanding requests in memory only: after a restart the caller repeats them with the same `idempotency_key`.
 - The sources and the examples compile with `tsc`; the tests run with `node --test`. The end-to-end tests and the test of the guide's example start the Rust demo binary on a free port of the loopback relay; the latter also checks that PWC-CLIENT-GUIDE-001 §5.2 quotes the example as it is.
+
+# C++ Provider SDK (pwc-provider-cpp)
+
+## 1. Modules
+
+```text
+pwc-provider-cpp/
+├── CMakeLists.txt             builds the C crate with cargo, the C++ library, the demo program and the tests
+├── include/
+│   ├── pwc_provider.h         the C interface of pwc-provider-c
+│   └── pwc/provider.hpp       the C++ interface
+├── native/                    Rust cdylib pwc-provider-c (path dependencies on ../../pwc-provider, ../../pwc-loopback-relay)
+│   └── src/
+│       ├── lib.rs             the shared runtime, the last error, panic catching, Config
+│       ├── ffi.rs             #[repr(C)] mirrors of the structures of pwc_provider.h
+│       ├── convert.rs         reading C arguments; Arena, which owns the C views of Rust values
+│       ├── records.rs         backend records and prompt values in both directions
+│       ├── backend.rs         pwc_result_* and CBackend: WalletBackend over a table of C callbacks
+│       ├── memory.rs          pwc_memory_*: the in-memory backend
+│       ├── prompts.rs         the prompt thread and the answer handles
+│       ├── provider.rs        pwc_provider_*, pwc_local_*, pwc_remote_server_*
+│       └── loopback.rs        pwc_loopback_relay_*
+├── src/                       the C++ library over the C interface
+│   ├── convert.hpp/.cpp       C views to C++ values and back
+│   ├── internal.hpp           CBackend and CPromptHandler: the callback tables that call C++ code
+│   ├── backend.cpp            the backend callbacks
+│   ├── prompts.cpp            Prompt and the prompt callback
+│   ├── provider.cpp, servers.cpp, memory.cpp, errors.cpp
+├── demo/main.cpp              demo program
+├── tests/                     GoogleTest tests; support/ has a LOCAL Client, a process runner and SHA-256/HMAC
+└── ci/build.sh                the CI steps
+```
+
+## 2. Layers
+
+```text
+C++ host wallet
+   │ Provider, the servers, MemoryBackend     ▲ PromptHandler               ▲ WalletBackend calls
+   ▼                                          │                             │
+pwc::provider (C++) ──C ABI──► pwc-provider-c ┴── prompt thread              CBackend ──C callbacks──► C++ backend
+                                   │                                         ▲
+                                   ▼                                         │
+                              pwc-provider: Provider, local::serve, remote::start ──┘ (or MemoryBackend directly)
+```
+
+- Every C function runs its body inside the shared multi-thread tokio runtime, created on first use, and inside `catch_unwind`: a Rust panic becomes `PWC_INTERNAL`. A failure is returned as a status and stored as the calling thread's last error, which `pwc_last_error` reads and the next call clears; the C++ layer turns it into an exception.
+- Handles are `Box`es: `pwc_provider` holds an `Arc<Provider>`, `pwc_memory` an `Arc<MemoryBackend>`, `pwc_local_server` the `serve` task and the path, `pwc_remote_server` the `Remote` and a `watch` channel, `pwc_prompt` the reply sender. The C++ classes own one handle each and free it in their destructor; they are move-only.
+- Values cross as C views that the receiver copies during the call: Rust builds them in an `Arena` that lives until the call returns; C++ builds them in a `Views` object that points into the C++ values. Results reach the caller through a callback called before the function returns.
+- `Provider::create` with a `MemoryBackend` passes its handle, and the Rust Provider uses the `Arc<MemoryBackend>` without callbacks. Any other backend becomes a `pwc_backend` whose context owns a `std::shared_ptr<WalletBackend>`; `CBackend` on the Rust side calls it and puts its release callback in `Drop`, armed only once the Provider exists, so that a failed creation leaves the backend to the caller.
+- A backend callback puts its result with a `pwc_result_*` function into the `pwc_result` the library passes; the result's type is checked against the method, and a value the library refuses is printed and counts as no result. The C++ callbacks catch every exception: a `PwcError` becomes `pwc_result_error`, any other is printed.
+- A dedicated thread `pwc-prompts` receives from the `PromptReceiver` and calls the handler's `on_prompt` with a new `pwc_prompt` and the prompt's C view. Answering takes the sender out and sends; `pwc_prompt_free` without an answer drops it, which refuses the prompt. When the Provider is gone the thread calls the handler's `release`. The C++ handler wraps the handle in a `Prompt` subclass and passes a `std::shared_ptr`; the `Prompt` destructor frees the handle.
+- `pwc_local_server_start` calls `local::bind`, or `local::bind_pipe` on Windows, and spawns `local::serve`. `pwc_local_server_close` aborts that task and waits until it has ended, so the socket file is gone when it returns.
+- `pwc_remote_server_pair` blocks its thread on the runtime until `Remote::pair` ends or the `watch` channel changes. `pwc_remote_server_close` takes the `Remote` out and signals the channel; the `Remote` is dropped when the last waiting call has returned.
+- `pwc_loopback_relay_start` and `_close` block on `LoopbackRelay::start` and `close`.
+
+## 3. Value mapping
+
+| Rust | C | C++ |
+|---|---|---|
+| `Id`, `Text`, `Network`, `Scope`, `Address` | `const char *`, validated with the Rust `Deserialize` rules when entering Rust | `std::string` |
+| `Hash256`, `bitcoin::Txid` | `const char *`, lower-case hex in display order; `char[PWC_TXID_SIZE]` when returned | `std::string` |
+| `bitcoin::OutPoint`, `Reserved` | `pwc_outpoint`, `pwc_outpoints` | `OutPoint`, `std::set<OutPoint>` |
+| Scripts, transactions, PSBTs | `pwc_bytes` | `Bytes` (`std::vector<std::uint8_t>`) |
+| A message to sign | `pwc_str` (may contain NUL) | `std::string` |
+| `Timestamp` | `int64_t` Unix milliseconds | `Timestamp`, a `system_clock` time point in milliseconds |
+| `Duration` | `uint64_t` milliseconds | `std::chrono::milliseconds` |
+| `Option<T>` | `NULL`, or a `has_<name>` flag | `std::optional<T>` |
+| Enumerations and `&'static str` values | `int32_t` constants in the order of the strict schema; any other value is refused | `enum class` with the same order |
+| `Vec<Value>` of `Provider::grants` | `pwc_grant` | `Grant` |
+| `PwcError` | `PWC_CORE_ERROR` with `pwc_error`, or `pwc_result_error` | `PwcError` |
+| `BackendEvent` | `pwc_backend_event` | `std::variant` of five structs |
+
+## 4. Dependencies
+
+| Component | Use |
+|---|---|
+| `pwc-provider`, `pwc-loopback-relay`, tokio, bitcoin, serde, serde_json, time | The C crate |
+| GoogleTest 1.17.0, nlohmann/json 3.12.0 (tests only) | Downloaded by CMake with a fixed SHA-256: tests and the test LOCAL Client |
+| `remote_peer` of `pwc-provider/` (tests only) | The relay and REMOTE Client the tests pair with; CMake builds it with cargo |
+| python3 (tests only, macOS and Linux) | Runs `pwc-testkit/local_runner.py` against the demo program |
+
+## 5. Build
+
+- `cmake -S pwc-provider-cpp -B <build>` and `cmake --build <build>`: a custom target runs `cargo build --release --locked` with its target directory under `<build>`, then the C++ library links to the imported shared library. The environment variable `CARGO` overrides the `cargo` on `PATH`.
+- The C library sets its soname on Linux and the install name `@rpath/libpwc_provider_c.dylib` on macOS (`native/build.rs`). On Windows the programs of the build get a copy of `pwc_provider_c.dll` next to them.
+- Warnings are errors in the project's own build with GCC and Clang (`-Wall -Wextra -Wpedantic`); MSVC uses `/W4`.
+- The CI job `cpp-sdk` runs `ci/build.sh` on the four platforms of the Java SDK, with a private `CARGO_HOME` outside Windows.

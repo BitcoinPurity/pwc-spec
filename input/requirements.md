@@ -518,3 +518,51 @@ The Specification Owner adopted every proposal below on 2026-12-08; `specs/` fol
 
 - The JavaScript example of the Client guide is the file a test runs, and that test passes.
 - PWC-CONFORMANCE-001 §3 and §4 match the repository, and `check_family.py` passes.
+
+# C++ Provider SDK (pwc-provider-cpp)
+
+Lets a host wallet written in C++ embed the Rust Provider, as the Java Provider SDK does for Java. Where this section and the sections above differ, this section applies to `pwc-provider-cpp/` only; nothing outside it changes except the documents and the CI workflow.
+
+## 1. Goal
+
+The whole host-facing interface of the Java Provider SDK 0.4.0 (§5 to §9 of the first section and §2.4 of "Web pages through a browser extension over REMOTE"), from C++:
+
+- create a Provider with a `Config`, or restore one from a snapshot; save its state;
+- serve it over LOCAL and REMOTE, and stop serving; pair from a `pwc-remote:` URI;
+- receive the five kinds of approval prompt and answer them;
+- implement the wallet backend in C++, or use the in-memory backend and its simulation controls;
+- list paired Clients, grants and delegated principals, revoke a grant or a delegated principal, unpair a Client, report wallet changes as events;
+- switch delegation on, and run a loopback relay;
+- a demo program with the options of the Rust demo binary.
+
+## 2. Decisions
+
+| Item | Decision |
+|---|---|
+| Form | A Rust crate `pwc-provider-c` (a `cdylib`, library `pwc_provider_c`) that exports a C interface, declared in `include/pwc_provider.h`, and a C++17 library over it, declared in `include/pwc/provider.hpp`. Neither layer adds protocol logic: the behavior is exactly that of the Rust library |
+| Location | `pwc-provider-cpp/`; the C crate is `pwc-provider-cpp/native/` and depends on `pwc-provider/` and `pwc-loopback-relay/` by path. Those crates are not changed |
+| C interface | Opaque handles for the Provider, the servers, the loopback relay, the in-memory backend and each prompt. Every pointer passed in either direction is valid only during the call or callback. Results reach the caller through a callback; a failure is a status code, described by a thread-local last error. The wallet backend is a table of callbacks that put their results with `pwc_result_*` functions. Rust panics never cross the interface |
+| C++ interface | Namespace `pwc::provider`. Move-only RAII classes `Provider`, `LocalServer`, `RemoteServer`, `LoopbackRelay`; abstract class `WalletBackend`; `MemoryBackend` implements it; prompts are `std::shared_ptr<Prompt>` of five subclasses; errors are exceptions: `PwcError`, `StateError`, `EndpointError`, `RemoteError`, `std::invalid_argument`, `std::logic_error` |
+| C++ value types | Strings in UTF-8 `std::string`; transaction ids lower-case hex strings in display order; `OutPoint{txid, vout}`; scripts, transactions and PSBTs `std::vector<std::uint8_t>`; `TxOut{value_sats, script_pub_key}`; timestamps `std::chrono::system_clock` time points in milliseconds; durations `std::chrono::milliseconds`; optional values `std::optional`; `BackendEvent` a `std::variant` |
+| Closing a REMOTE server | `RemoteServer::close` may be called from any thread while `pair` waits, which then throws `RemoteError` of kind `Closed` (Java: `IllegalStateException`) |
+| Build | CMake 3.21 or later. The CMake build runs `cargo build --release --locked` for the C crate and links the C++ library `pwc::provider` (`pwc_provider_cpp`, static) to it. A host adds the directory with `add_subdirectory` |
+| Shared library | `pwc_provider_c`: `libpwc_provider_c.so` with that soname, `libpwc_provider_c.dylib` with install name `@rpath/libpwc_provider_c.dylib`, `pwc_provider_c.dll` with its import library |
+| Platforms | Those of the Java SDK: linux-x86_64, linux-aarch64, macos-aarch64, windows-x86_64; GCC, Clang and MSVC. `LocalServer::start_in` (a directory endpoint) is not declared on Windows |
+| Tests | GoogleTest 1.17.0, and nlohmann/json 3.12.0 for the test LOCAL Client, both downloaded by CMake with a fixed SHA-256 and used by the tests only. The tests have a LOCAL Client in C++ (Unix socket or Windows pipe), run `remote_peer` of `pwc-provider/` for REMOTE, and run `pwc-testkit/local_runner.py` against the demo program |
+| CI | A job `cpp-sdk` on the four platforms: `cargo fmt --check` and `cargo clippy -D warnings` for the C crate, then CMake configure, build and `ctest` |
+| Version | 0.1.0. Not published |
+| Method | Test first |
+
+## 3. Out of scope
+
+- Everything out of scope for the Java SDK (§5.3, §6.3 and §9.3 of the first section; §4 of "Web pages through a browser extension over REMOTE").
+- Publishing binaries or packages; a CMake package for `find_package` and `install` rules.
+- Tests written in C: the C interface is tested through the C++ library.
+
+## 4. Acceptance
+
+- `cmake -S pwc-provider-cpp -B <build>`, `cmake --build <build>` and `ctest` pass on the four platforms. The tests cover every class of the C++ interface, the C++ backend callbacks of all backend methods, the five prompt kinds, and pairing with `remote_peer`, as a delegator too, through a loopback relay started from C++.
+- The C++ demo program in automatic-approval mode passes `pwc-testkit/local_runner.py --pair --allow-destructive` with no failure, on macOS and Linux.
+- `cargo fmt --check` and `cargo clippy --all-targets -D warnings` are clean for the C crate.
+- No code outside `pwc-provider-cpp/` changes; the existing CI jobs pass.
+- CI has the job `cpp-sdk`.

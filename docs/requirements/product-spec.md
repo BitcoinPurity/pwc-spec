@@ -301,3 +301,45 @@ The delegation switch, the delegator flag of the pairing prompt, the origin and 
 - Milestone 4: the test kit's vectors, the official NIP-44 vectors, the Client tests R-01, R-02, R-04, R-13, R-16, R-17, R-26 and the Client side of R-33, and end-to-end tests through the loopback relay against the Rust demo binary. A new CI job `client-js`.
 - Milestone 5: the example of PWC-CLIENT-GUIDE-001 §5.2 runs against the Rust demo binary in the `client-js` job, which also checks that the guide quotes it as it is.
 - BROWSER tests B-01 to B-21 need a browser and an extension and are not run here.
+
+# C++ Provider SDK (pwc-provider-cpp)
+
+Kept consistent with `input/requirements.md`, "C++ Provider SDK". Version 0.1.0, not published. The C++ SDK reaches the Rust library `pwc_provider` through a C interface: every protocol behavior, value and limit of "pwc-provider and pwc-provider-java" sections 2 to 5 and of "Web pages through a browser extension" section 2 applies unchanged. Its host-facing features are those of the Java Provider SDK 0.4.0.
+
+## 1. Deliverables
+
+| Deliverable | Description |
+|---|---|
+| C crate `pwc-provider-c` | `pwc-provider-cpp/native/`, a `cdylib` (`pwc_provider_c`) over `pwc-provider/` and `pwc-loopback-relay/`; its interface is `include/pwc_provider.h` |
+| C++ library `pwc::provider` | `pwc-provider-cpp/`, C++17, namespace `pwc::provider`, header `include/pwc/provider.hpp`; a static library `pwc_provider_cpp` linked to `pwc_provider_c`. Provider, LOCAL server, REMOTE server, loopback relay, prompts, backend interface, in-memory backend |
+| CMake build | `pwc-provider-cpp/CMakeLists.txt`: builds the C crate with cargo, the C++ library and, in its own build, the demo program and the tests; a host adds it with `add_subdirectory` |
+| Demo program | `pwc-provider-cpp-demo`, with the options of the Rust demo binary |
+
+## 2. Features
+
+- **Provider**: `Provider::create` from a `std::shared_ptr<WalletBackend>`, a `Config` and a `PromptHandler`, or `Provider::with_state` from a snapshot. `save_state`, `paired_clients`, `grants`, `revoke_grant`, `unpair_client`, `notify`, `delegated_principals` and `revoke_delegated` behave as their Rust counterparts. `Provider` is move-only; destroying it releases its handle, and servers and open connections keep the Rust Provider running until they end.
+- **Config**: `Config::defaults()` and `Limits::defaults()` return the Rust defaults, read from the C library. An `event_buffer` of 0 or a negative duration throws `std::invalid_argument`.
+- **LOCAL server**: `LocalServer::start` binds the platform's default endpoint as in section 2.1 of "pwc-provider and pwc-provider-java"; `LocalServer::start_in` a directory, on macOS and Linux only. `close` or the destructor stops accepting and returns once the socket file is removed; open connections keep running.
+- **REMOTE server**: `RemoteServer::start` serves the Provider's REMOTE pairings; `pair` takes a pairing URI, blocks while the User decides and returns the `PairedClient`, or throws `RemoteError`. `close` may be called from any thread: it closes the relay connections and makes waiting calls of `pair` throw `RemoteError` of kind `Closed`. The pairings stay in the Provider's state.
+- **Delegation and loopback relay**: `Config.delegation`, the delegator flag of the remote pairing prompt, origin and path in `Requester.delegation`, listing and revoking delegated origins; `LoopbackRelay::start(port)` and `close`.
+- **Prompts**: each prompt reaches the `PromptHandler` as a `std::shared_ptr<Prompt>` on one dedicated thread, in order. The handler may answer at once or later, from any thread. `is_withdrawn()` tells whether the Provider withdrew it. A prompt that is never answered is refused when its last `shared_ptr` is destroyed; a handler that throws refuses its prompt. A second answer throws `std::logic_error`.
+- **C++ backend**: a host derives from `WalletBackend`. A `PwcError` thrown by a method becomes the request's error with its code, message, details and `retryable`; any other exception is printed and gives `INTERNAL_ERROR`. A method that cannot fail in the Rust trait (`wallets`, `wallet`, `account`, `addresses`, `owns_script`, `is_unspent`, `fee_estimate`, `owned_output`) is treated as returning nothing when it throws. A record the library refuses, for example with an invalid network or txid, is printed and counts as no result.
+- **In-memory backend**: `MemoryBackend::demo()` and all the simulation controls of section 2.3 of "pwc-provider and pwc-provider-java". It implements `WalletBackend`, so a host can wrap it; passed to a Provider directly, it is used without callbacks.
+- **Errors**: `PwcError`, `StateError`, `EndpointError` and `RemoteError` with the kinds of their Rust counterparts; `std::invalid_argument` for values the library refuses; `std::runtime_error` when the library fails (a Rust panic).
+
+## 3. Requirements on the host
+
+- A C++17 compiler (GCC, Clang or MSVC), CMake 3.21 or later, and the Rust toolchain of the repository to build the C crate.
+- The program finds `pwc_provider_c` at run time: on Linux by its soname, on macOS through `@rpath`, on Windows next to the executable.
+- Backend methods are called from threads of the library, never concurrently with each other, and may call `Provider::notify`. Prompt handlers are called on one thread of the library.
+
+## 4. Tests and continuous integration
+
+- GoogleTest tests in `pwc-provider-cpp/tests/` cover every class of the C++ interface, a C++ backend for every backend method, the five prompt kinds, pairing with `remote_peer` of `pwc-provider/`, also as a delegator through a loopback relay started from C++, and the demo program. On macOS and Linux they run `pwc-testkit/local_runner.py --pair --allow-destructive` against the demo program, which must report no failure.
+- CI job `cpp-sdk` on linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64: `cargo fmt --check` and `cargo clippy -D warnings` for the C crate, then CMake configure, build and `ctest`.
+
+## 5. Known limitations
+
+- Not published: no binaries, no packages, no CMake `install` or `find_package` support.
+- The library does not create PSBTs or signatures for a C++ backend; a C++ backend does that itself.
+- An unknown identifier given to a simulation control of the in-memory backend throws `std::runtime_error` and leaves that backend unusable, as the Rust `expect` would.

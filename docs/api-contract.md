@@ -668,3 +668,76 @@ The Core methods by name: `getCapabilities`, `getSessionInfo`, `requestPermissio
 | The storage fails | Its error; the step stops. A pairing that cannot save a message it received ends as by `close()` |
 
 Storage keys start with `pwc/`. Values are JSON text; a pairing's record holds its transport private key, which the extension keeps where BROWSER §7.3 says.
+
+# C++ Provider SDK (pwc-provider-cpp)
+
+C interface `include/pwc_provider.h` and C++ interface `include/pwc/provider.hpp`, namespace `pwc::provider`, version 0.1.0. Sections 1 to 7 of "pwc-provider" and sections 1 to 2 of "Web pages through a browser extension" apply unchanged. The C++ members have the same Rust counterparts as the Java members of section 8 of "pwc-provider" and section 3 of "Web pages through a browser extension"; this section lists the C++ form and what differs.
+
+## 1. C interface
+
+- Every function that can fail returns `pwc_status`: `PWC_OK`, `PWC_INVALID_ARGUMENT`, `PWC_CORE_ERROR`, `PWC_STATE_ERROR`, `PWC_ENDPOINT_ERROR`, `PWC_REMOTE_ERROR`, `PWC_CLOSED`, `PWC_ALREADY_ANSWERED`, `PWC_UNSUPPORTED` or `PWC_INTERNAL`. `pwc_last_error()` then gives `pwc_error` (`status`, `kind`, `code`, `message`, `path`, `details`, `retryable`) until the next call on the same thread.
+- Handles: `pwc_provider` (`pwc_provider_create`, `pwc_provider_create_memory`, `pwc_provider_free`), `pwc_memory` (`pwc_memory_demo`, `pwc_memory_free`), `pwc_local_server` (`pwc_local_server_start`, `pwc_local_server_close`), `pwc_remote_server` (`pwc_remote_server_start`, `pwc_remote_server_close`, `pwc_remote_server_free`), `pwc_loopback_relay` (`pwc_loopback_relay_start`, `pwc_loopback_relay_close`), `pwc_prompt` (given to the prompt handler, `pwc_prompt_free`). Freeing `NULL` does nothing.
+- Pointers passed in either direction are valid during the call only. Results are given to a callback of the caller, called at most once before the function returns.
+- `pwc_backend`: a context, one callback per method of the Rust `WalletBackend` trait and `release`. Each callback puts its result with `pwc_result_error`, `pwc_result_wallets`, `pwc_result_wallet`, `pwc_result_account`, `pwc_result_balance`, `pwc_result_address`, `pwc_result_addresses`, `pwc_result_utxos`, `pwc_result_transactions`, `pwc_result_bool`, `pwc_result_u64`, `pwc_result_created_psbt`, `pwc_result_txout`, `pwc_result_signed_psbt`, `pwc_result_bytes` or `pwc_result_txid`. No result: `account`, `wallet` and `owned_output` found nothing, `fee_estimate` has no estimate, `wallets` and `addresses` are empty, `owns_script` and `is_unspent` are false, and every other method failed with `INTERNAL_ERROR`. `wallet` and `release` may be `NULL`.
+- `pwc_prompt_handler`: a context, `on_prompt` and `release`. `pwc_prompt_answer(prompt, approve)` answers a pairing, remote pairing or signing prompt, or refuses a permission prompt; a permission prompt is approved with `pwc_prompt_grant`. A second answer gives `PWC_ALREADY_ANSWERED`; an answer to a withdrawn prompt has no effect.
+- On failure `pwc_provider_create` keeps neither the backend nor the handler and calls neither `release`.
+
+## 2. Provider and servers
+
+| Member | Notes |
+|---|---|
+| `Provider::create(std::shared_ptr<WalletBackend>, Config, PromptHandler)` | A `MemoryBackend` is used without callbacks. A null backend, an empty handler or an invalid `Config` throws `std::invalid_argument` |
+| `Provider::with_state(backend, config, prompts, const Bytes& snapshot)` | Throws `StateError` with kind `Corrupt` or `UnsupportedVersion` |
+| `Bytes save_state() const`, `const Config& config() const` | |
+| `std::vector<PairedClient> paired_clients() const`, `std::vector<Grant> grants() const` | |
+| `bool revoke_grant(const std::string&) const`, `void unpair_client(const std::string&) const` | |
+| `std::vector<DelegatedPrincipal> delegated_principals(const std::string&) const`, `bool revoke_delegated(const std::string&) const` | |
+| `void notify(const BackendEvent&) const` | An invalid identifier or txid throws `std::invalid_argument` |
+| `~Provider()` | Releases this handle; servers and connections keep their own references |
+| `PROVIDER_ID` | `"pwc-provider"` |
+| `std::optional<std::string> LocalServer::default_directory()` | Empty on Windows |
+| `LocalServer::start(const Provider&, const std::string& provider_id = PROVIDER_ID)` | The default directory, or the pipe on Windows |
+| `LocalServer::start_in(const Provider&, const std::string& dir, const std::string& provider_id = PROVIDER_ID)` | macOS and Linux only; not declared on Windows |
+| `EndpointError` | `kind()`: `UnsafeDirectory`, `PathTooLong`, `AlreadyRunning`, `NameTaken` (Windows) or `Io`; `path()` |
+| `const std::string& path() const`, `void close()` of `LocalServer` | `close` returns after the socket file is removed; further calls and the destructor do nothing more |
+| `RemoteServer::start(const Provider&, const std::vector<std::string>& relays, const std::string& provider_id = PROVIDER_ID)` | Throws `RemoteError` with kind `InvalidRelay` |
+| `PairedClient pair(const std::string& uri)` | Blocks until the pairing is made or fails. Throws `RemoteError`; kind `Closed` when the server is closed, also while the call waits |
+| `void close()` of `RemoteServer` | From any thread, more than once; the pairings stay in the Provider's state |
+| `RemoteError` | `kind()`: `InvalidRelay`, `InvalidUri`, `Refused`, `Expired`, `RelayUnavailable`, `DelegationDisabled` or `Closed` |
+| `LoopbackRelay::start(std::uint16_t port)`, `url()`, `close()`, `LoopbackRelay::DEFAULT_PORT` | `DEFAULT_PORT` is 27180; port 0 takes any free port. A taken port throws `EndpointError` of kind `Io` with an empty path |
+
+`Config` (`Config::defaults()`): `provider_name`, `provider_version`, `limits`, `hello_timeout`, `auth_timeout`, `pairing_timeout`, `approval_timeout`, `reservation_ttl`, `auth_failure_delay` (`std::chrono::milliseconds`), `pairing_limit`, `auth_failure_limit`, `prompt_limit` (`RateLimit{max, window}`), `event_buffer` (`std::uint32_t`, at least 1), `delegation`. `Limits` (`Limits::defaults()`): the eight fields of `Capabilities.limits`, `high_fee_rate` in sat/kvB.
+
+`PairedClient{client_id, claimed_name, claimed_description, paired_at, last_connected_at, peer, remote, is_delegator}`, `Grant{grant_id, client_id, network, scopes, wallet_ids, account_ids, created_at, expires_at, status, constraints}` with `GrantStatus` `Active`, `Revoked`, `Expired`, `DelegatedPrincipal{client_id, origin, is_private}`.
+
+## 3. Prompts
+
+`PromptHandler` is `std::function<void(std::shared_ptr<Prompt>)>`, called on the thread `pwc-prompts`, one prompt at a time.
+
+| Class | `request()` | Answer |
+|---|---|---|
+| `PairingPrompt` | `PairingRequest{claimed_name, claimed_description, pairing_code, peer}` | `approve()`, `reject()` |
+| `RemotePairingPrompt` | `RemotePairingRequest{claimed_name, relays, sas, client_key, delegator}` | `approve()`, `reject()` |
+| `PermissionPrompt` | `PermissionRequest{requester, scopes, network, wallet_ids, account_ids, expires_at, constraints}` | `grant(const GrantChoice&)`, `reject()` |
+| `PsbtSignPrompt` | `PsbtSignRequest{requester, account_id, network, inputs_to_sign, input_count, outputs, fee_sats, fee_rate_sat_per_kvb, psbt}` | `approve()`, `reject()` |
+| `MessageSignPrompt` | `MessageSignRequest{requester, account_id, network, address, message, format}` | `approve()`, `reject()` |
+
+- Every prompt: `kind()`, `is_withdrawn()`, and `text()`, the Rust `Display` text.
+- A second answer throws `std::logic_error`; an answer to a withdrawn prompt has no effect. `grant` throws `std::invalid_argument` for a choice the library refuses, and the prompt can still be answered.
+- `PeerInfo{pid, executable}`, `RemotePeer{client_key, relays}`, `Delegation{origin, is_private, via_client_id, via_name}`, `Requester{client_id, claimed_name, peer, remote, delegation}`, `GrantConstraints{max_amount_sats_per_request, valid_until}`, `GrantChoice{network, scopes, wallet_ids, account_ids, expires_at, constraints}`, `OutputSummary{address, script_pub_key (hex), amount_sats, to_this_account}`.
+
+## 4. Backend
+
+`WalletBackend`, one virtual member per method of the Rust trait: `wallets`, `wallet` (by default looked up in `wallets`), `account`, `balance`, `receive_address`, `create_address`, `addresses`, `utxos`, `transactions`, `owns_script`, `is_unspent`, `fee_estimate`, `create_psbt`, `owned_output`, `sign_psbt`, `sign_message`, `broadcast`, with the parameters of the Java methods of section 8.3 of "pwc-provider" in C++ types: `std::set<OutPoint>` for reserved and excluded outpoints, `Bytes` for scripts, PSBTs and transactions, `std::optional` for absent results. The methods are never called concurrently with each other, and may call `Provider::notify`.
+
+Records: `WalletInfo`, `AccountInfo`, `Balance{account_id, network, components, updated_at, sync}`, `BalanceComponents`, `SyncStatus{state, tip_height}`, `AddressRecord`, `Utxo`, `TransactionRecord`, `CreateRequest{outputs, fee_rate, selected, replaceable}`, `CreatedPsbt{psbt, fee, vsize, change_output_indexes, inputs}`, `SignedPsbt{psbt, signed_inputs}`, `OutPoint{txid, vout}`, `TxOut{value_sats, script_pub_key}`, with the fields of their Java counterparts in snake case. Enumerations: `WalletKind`, `WalletState`, `ScriptType`, `MessageFormat`, `SyncState`, `AddressRole`, `AddressState`, `UtxoRestriction`, `TransactionStatus`, and `ErrorCode` with the 36 codes of Core §10 (`to_string(ErrorCode)` gives the wire name).
+
+`BackendEvent` is `std::variant<WalletLocked, WalletUnlocked, WalletSyncChanged, BalanceChanged, TransactionChanged>`.
+
+`PwcError(ErrorCode code, const std::string& message, std::optional<std::string> details = {}, std::optional<bool> retryable = {})`; `details` is JSON text.
+
+`MemoryBackend` (`MemoryBackend::demo()`): `add_wallet`, `add_account`, `set_wallet_state`, `receive`, `receive_coinbase`, `receive_conflicting`, `replace`, `drop_pending`, `mine`, `reorg`, `set_offline`, `set_fee_estimate(network, std::optional<std::uint64_t>)`, `spend_by_user`, `tip`, plus `WalletBackend`. An invalid identifier or txid throws `std::invalid_argument`; an unknown identifier throws `std::runtime_error` and leaves the in-memory backend unusable, as the Rust `expect` would.
+
+## 5. Demo program
+
+`pwc-provider-cpp-demo [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]... [--loopback-relay | --loopback-relay-port N] [--delegation]`, with the behavior of the Rust demo binary (section 2.4 of the product specification), including pairing URIs on standard input. `--dir` is for macOS and Linux. SIGINT and SIGTERM close the LOCAL server, which removes the socket file, and the loopback relay, and end the program with status 0. A usage error exits with status 2, a failure to start with status 1.

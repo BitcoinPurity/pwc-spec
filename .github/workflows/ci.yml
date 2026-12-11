@@ -326,3 +326,35 @@ jobs:
           PWC_PACKAGES_USER: ${{ github.actor }}
           PWC_PACKAGES_TOKEN: ${{ secrets.PWC_PACKAGES_TOKEN }}
         run: ci/assemble.sh --publish "${{ github.ref_name }}"
+
+  cpp-sdk:
+    name: C++ Provider SDK (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: macos-aarch64
+            runner: macos-latest
+          - platform: windows-x86_64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: pwc-provider-cpp
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # A private CARGO_HOME, as in the provider job.
+      - if: runner.os != 'Windows'
+        run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt, clippy
+      # Checks the C crate, builds with CMake and runs the tests, which build remote_peer of pwc-provider and, on
+      # macOS and Linux, run pwc-testkit/local_runner.py with the runner's python3 against the demo program.
+      - run: ci/build.sh

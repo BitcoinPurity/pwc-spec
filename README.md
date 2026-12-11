@@ -14,6 +14,7 @@ Purity Wallet Connect is a family of specifications that lets applications use a
 | [`pwc-provider/`](pwc-provider/) | A Rust Provider implementing Core, LOCAL and the Provider side of REMOTE, delegator pairings included, with an in-memory demo wallet (requirements in [`input/`](input/), design in [`docs/`](docs/)) |
 | [`pwc-loopback-relay/`](pwc-loopback-relay/) | The loopback relay of REMOTE v0.2.0 §5.7: a relay on `127.0.0.1` that a desktop Provider runs for Clients on the same computer, such as a browser extension |
 | [`pwc-provider-java/`](pwc-provider-java/) | The Java Provider SDK: a JNI binding of `pwc-provider/` for Java host wallets, with a demo program |
+| [`pwc-provider-cpp/`](pwc-provider-cpp/) | The C++ Provider SDK: a C interface to `pwc-provider/` and a C++17 library over it for C++ host wallets, with a demo program; not published |
 | [`pwc-client/`](pwc-client/) | A Rust Client library: Core v0.2.1 over LOCAL and REMOTE v0.1.0; see [`docs/api-contract.md`](docs/api-contract.md) |
 | [`pwc-client-ffi/`](pwc-client-ffi/) | Bindings of `pwc-client/` for other languages, generated with UniFFI; Python first |
 | [`pwc-client-js/`](pwc-client-js/) | A REMOTE Client in TypeScript, delegator pairings included, for web pages, Manifest V3 service workers (browser extensions) and Node.js; not published |
@@ -63,6 +64,13 @@ cd pwc-provider-java && ./gradlew build
 ./gradlew run --args="--dir /tmp/pwc/run --approve auto"
 ```
 
+The C++ Provider SDK needs a C++17 compiler, CMake 3.21 or later and the same Rust toolchain; CMake builds the C library with cargo, the C++ library, the demo program and the tests, which include the LOCAL runner against the C++ demo program on macOS and Linux. The C++ demo program takes the options of the Rust demo binary:
+
+```text
+cd pwc-provider-cpp && cmake -S . -B build && cmake --build build && ctest --test-dir build
+build/pwc-provider-cpp-demo --dir /tmp/pwc/run --approve auto
+```
+
 The JavaScript Client needs Node.js 22 or later. Its end-to-end tests, and the example of PWC-CLIENT-GUIDE-001 §5.2, run against the Rust demo binary with its loopback relay, so that is built first:
 
 ```text
@@ -78,4 +86,4 @@ Changes are proposed and reviewed as described in PWC-GOVERNANCE-001 §4. Report
 
 ## License
 
-The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-client/`, `pwc-client-ffi/` and `pwc-client-js/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).
+The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-provider-cpp/`, `pwc-client/`, `pwc-client-ffi/` and `pwc-client-js/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).
