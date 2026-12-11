@@ -1,0 +1,3 @@
+[bindings.typescript]
+# Scripts, PSBTs and transactions are Uint8Array.
+strictByteArrays = true

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+src/generated/
+rust/target/
+android/
+ios/
+PwcProviderRn.podspec
+*.tgz
