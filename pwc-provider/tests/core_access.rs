@@ -191,11 +191,13 @@ async fn c33_grant_expires_at_valid_until() {
     let mut h = Harness::start(Config::default()).await;
     let (mut c, _, _) = h.pair().await;
     let now = Timestamp::now();
+    // Long enough for the grant and the first request on a busy machine; the test then waits until it has passed.
+    let valid_until = now.after(Duration::from_secs(3));
     let params = json!({"scopes": ["wallets:read"], "expires_at": ts(now.after(Duration::from_secs(3600))),
-        "constraints": {"valid_until": ts(now.after(Duration::from_millis(400)))}});
+        "constraints": {"valid_until": ts(valid_until)}});
     h.grant(&mut c, params).await;
     c.ok("wallet.list", json!({})).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(valid_until.remaining()).await;
     assert_eq!(c.fails("wallet.list", json!({})).await, "PERMISSION_REVOKED");
     let grants = c.ok("session.getPermissions", json!({})).await;
     assert_eq!(grants["grants"][0]["status"], "expired");
