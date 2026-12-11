@@ -304,7 +304,7 @@ The delegation switch, the delegator flag of the pairing prompt, the origin and 
 
 # C++ Provider SDK (pwc-provider-cpp)
 
-Kept consistent with `input/requirements.md`, "C++ Provider SDK". Version 0.1.0, not published. The C++ SDK reaches the Rust library `pwc_provider` through a C interface: every protocol behavior, value and limit of "pwc-provider and pwc-provider-java" sections 2 to 5 and of "Web pages through a browser extension" section 2 applies unchanged. Its host-facing features are those of the Java Provider SDK 0.4.0.
+Kept consistent with `input/requirements.md`, "C++ Provider SDK". Version 0.1.0, published as a zip on GitHub Releases. The C++ SDK reaches the Rust library `pwc_provider` through a C interface: every protocol behavior, value and limit of "pwc-provider and pwc-provider-java" sections 2 to 5 and of "Web pages through a browser extension" section 2 applies unchanged. Its host-facing features are those of the Java Provider SDK 0.4.0.
 
 ## 1. Deliverables
 
@@ -312,8 +312,9 @@ Kept consistent with `input/requirements.md`, "C++ Provider SDK". Version 0.1.0,
 |---|---|
 | C crate `pwc-provider-c` | `pwc-provider-cpp/native/`, a `cdylib` (`pwc_provider_c`) over `pwc-provider/` and `pwc-loopback-relay/`; its interface is `include/pwc_provider.h` |
 | C++ library `pwc::provider` | `pwc-provider-cpp/`, C++17, namespace `pwc::provider`, header `include/pwc/provider.hpp`; a static library `pwc_provider_cpp` linked to `pwc_provider_c`. Provider, LOCAL server, REMOTE server, loopback relay, prompts, backend interface, in-memory backend |
-| CMake build | `pwc-provider-cpp/CMakeLists.txt`: builds the C crate with cargo, the C++ library and, in its own build, the demo program and the tests; a host adds it with `add_subdirectory` |
+| CMake build | `pwc-provider-cpp/CMakeLists.txt`: builds the C crate with cargo, the C++ library and, in its own build, the demo program and the tests; a host adds it with `add_subdirectory`. `cmake --install` installs the layout of the release package with the build platform's library |
 | Demo program | `pwc-provider-cpp-demo`, with the options of the Rust demo binary |
+| Release package | `pwc-provider-cpp-<version>.zip` on the GitHub Release of the tag `pwc-provider-cpp-v<version>`: the headers, the sources of the C++ library, `pwc_provider_c` prebuilt for linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64, and a CMake package configuration |
 
 ## 2. Features
 
@@ -326,20 +327,22 @@ Kept consistent with `input/requirements.md`, "C++ Provider SDK". Version 0.1.0,
 - **C++ backend**: a host derives from `WalletBackend`. A `PwcError` thrown by a method becomes the request's error with its code, message, details and `retryable`; any other exception is printed and gives `INTERNAL_ERROR`. A method that cannot fail in the Rust trait (`wallets`, `wallet`, `account`, `addresses`, `owns_script`, `is_unspent`, `fee_estimate`, `owned_output`) is treated as returning nothing when it throws. A record the library refuses, for example with an invalid network or txid, is printed and counts as no result.
 - **In-memory backend**: `MemoryBackend::demo()` and all the simulation controls of section 2.3 of "pwc-provider and pwc-provider-java". It implements `WalletBackend`, so a host can wrap it; passed to a Provider directly, it is used without callbacks.
 - **Errors**: `PwcError`, `StateError`, `EndpointError` and `RemoteError` with the kinds of their Rust counterparts; `std::invalid_argument` for values the library refuses; `std::runtime_error` when the library fails (a Rust panic).
+- **Release package**: with the extracted directory in `CMAKE_PREFIX_PATH`, `find_package(pwc_provider_cpp 0.1 REQUIRED)` gives the target `pwc::provider`, the same as with `add_subdirectory`, without a Rust toolchain. The C++ library is compiled from the package's sources by the host's compiler; the C library is the prebuilt one of the target platform. On any other platform the package is not found, with a message. A package is compatible with requests of the same minor version.
 
 ## 3. Requirements on the host
 
-- A C++17 compiler (GCC, Clang or MSVC), CMake 3.21 or later, and the Rust toolchain of the repository to build the C crate.
-- The program finds `pwc_provider_c` at run time: on Linux by its soname, on macOS through `@rpath`, on Windows next to the executable.
+- A C++17 compiler (GCC, Clang or MSVC), CMake 3.21 or later, and, when building from the repository, the Rust toolchain of the repository to build the C crate. With the release package on Windows, MSVC.
+- The program finds `pwc_provider_c` at run time: on Linux by its soname, on macOS through `@rpath`, on Windows next to the executable, where the host copies it, for example with `$<TARGET_RUNTIME_DLLS:...>`.
 - Backend methods are called from threads of the library, never concurrently with each other, and may call `Provider::notify`. Prompt handlers are called on one thread of the library.
 
 ## 4. Tests and continuous integration
 
 - GoogleTest tests in `pwc-provider-cpp/tests/` cover every class of the C++ interface, a C++ backend for every backend method, the five prompt kinds, pairing with `remote_peer` of `pwc-provider/`, also as a delegator through a loopback relay started from C++, and the demo program. On macOS and Linux they run `pwc-testkit/local_runner.py --pair --allow-destructive` against the demo program, which must report no failure.
-- CI job `cpp-sdk` on linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64: `cargo fmt --check` and `cargo clippy -D warnings` for the C crate, then CMake configure, build and `ctest`.
+- `PackageTest` installs the build and builds and runs `tests/package/`, a program that uses the SDK through `find_package`, against the installed tree.
+- CI job `cpp-sdk` on linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64: `cargo fmt --check` and `cargo clippy -D warnings` for the C crate, then CMake configure, build and `ctest`, then the installed tree as an artifact. `cpp-sdk-package` merges the four trees into the zip and builds and runs `tests/package/` against the extracted zip. On a tag `pwc-provider-cpp-v<version>`, `cpp-sdk-release` checks the tag against the version and uploads the zip to the GitHub Release of the tag, created if missing, with the secret `PWC_RELEASE_TOKEN`.
 
 ## 5. Known limitations
 
-- Not published: no binaries, no packages, no CMake `install` or `find_package` support.
+- The release package is the only form published: no package manager (Conan, vcpkg), no archive per platform, no signed or notarized libraries, no debug build of `pwc_provider_c`, no MinGW consumers on Windows.
 - The library does not create PSBTs or signatures for a C++ backend; a C++ backend does that itself.
 - An unknown identifier given to a simulation control of the in-memory backend throws `std::runtime_error` and leaves that backend unusable, as the Rust `expect` would.

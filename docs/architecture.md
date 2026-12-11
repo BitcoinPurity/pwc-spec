@@ -477,8 +477,10 @@ pwc-provider-cpp/
 │   ├── prompts.cpp            Prompt and the prompt callback
 │   ├── provider.cpp, servers.cpp, memory.cpp, errors.cpp
 ├── demo/main.cpp              demo program
-├── tests/                     GoogleTest tests; support/ has a LOCAL Client, a process runner and SHA-256/HMAC
-└── ci/build.sh                the CI steps
+├── cmake/                     the package configuration used by find_package, and the platform names of lib/
+├── tests/                     GoogleTest tests; support/ has a LOCAL Client, a process runner and SHA-256/HMAC;
+│                              package/ is a program built against an installed tree or the release package
+└── ci/                        build.sh: the CI steps of one platform; package.sh: the release package
 ```
 
 ## 2. Layers
@@ -535,3 +537,18 @@ pwc::provider (C++) ──C ABI──► pwc-provider-c ┴── prompt thread 
 - The C library sets its soname on Linux and the install name `@rpath/libpwc_provider_c.dylib` on macOS (`native/build.rs`). On Windows the programs of the build get a copy of `pwc_provider_c.dll` next to them.
 - Warnings are errors in the project's own build with GCC and Clang (`-Wall -Wextra -Wpedantic`); MSVC uses `/W4`.
 - The CI job `cpp-sdk` runs `ci/build.sh` on the four platforms of the Java SDK, with a private `CARGO_HOME` outside Windows.
+
+## 6. Release package
+
+```text
+pwc-provider-cpp-<version>/
+├── include/                   pwc_provider.h, pwc/provider.hpp
+├── src/                       the sources of the C++ library
+├── lib/<platform>/            pwc_provider_c: libpwc_provider_c.so, libpwc_provider_c.dylib, or pwc_provider_c.dll and pwc_provider_c.dll.lib
+├── cmake/                     pwc_provider_cppConfig.cmake, pwc_provider_cppConfigVersion.cmake, pwc_provider_cpp_platform.cmake
+└── LICENSE
+```
+
+- `cmake --install` of the project's own build installs this layout with the library of the build platform; the platform names are those of the Java SDK, given by `cmake/pwc_provider_cpp_platform.cmake` from the target system, processor and pointer size.
+- `pwc_provider_cppConfig.cmake` imports `lib/<platform>/` as the shared library `pwc_provider_c`, with `IMPORTED_SONAME` `@rpath/libpwc_provider_c.dylib` on macOS so that CMake gives the programs an rpath (also in the project's own build), and builds the static library `pwc_provider_cpp` from `src/` with the host's compiler, aliased `pwc::provider`. The version file accepts requests of the same minor version, whatever the pointer size.
+- `ci/build.sh` installs into `build/stage/`, which `cpp-sdk` uploads as the artifact `pwc-provider-cpp-<platform>`. `ci/package.sh`, in `cpp-sdk-package`, takes the four trees from `build/stages/<platform>/`, checks the libraries of each platform, writes `build/package/pwc-provider-cpp-<version>.zip` with `cmake -E tar`, extracts it and runs `tests/package/check.cmake` against it. With `--release <tag>`, in `cpp-sdk-release`, it also checks the tag and uploads the zip through the GitHub REST API to the release of the tag, created if missing. That job alone references the secret `PWC_RELEASE_TOKEN`, as `java-sdk-publish` does `PWC_PACKAGES_TOKEN`.

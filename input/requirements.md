@@ -550,13 +550,13 @@ The whole host-facing interface of the Java Provider SDK 0.4.0 (§5 to §9 of th
 | Platforms | Those of the Java SDK: linux-x86_64, linux-aarch64, macos-aarch64, windows-x86_64; GCC, Clang and MSVC. `LocalServer::start_in` (a directory endpoint) is not declared on Windows |
 | Tests | GoogleTest 1.17.0, and nlohmann/json 3.12.0 for the test LOCAL Client, both downloaded by CMake with a fixed SHA-256 and used by the tests only. The tests have a LOCAL Client in C++ (Unix socket or Windows pipe), run `remote_peer` of `pwc-provider/` for REMOTE, and run `pwc-testkit/local_runner.py` against the demo program |
 | CI | A job `cpp-sdk` on the four platforms: `cargo fmt --check` and `cargo clippy -D warnings` for the C crate, then CMake configure, build and `ctest` |
-| Version | 0.1.0. Not published |
+| Version | 0.1.0. Published only as the release package of §5 |
 | Method | Test first |
 
 ## 3. Out of scope
 
 - Everything out of scope for the Java SDK (§5.3, §6.3 and §9.3 of the first section; §4 of "Web pages through a browser extension over REMOTE").
-- Publishing binaries or packages; a CMake package for `find_package` and `install` rules.
+- Publishing binaries or packages; a CMake package for `find_package` and `install` rules. §5 later adds the release package.
 - Tests written in C: the C interface is tested through the C++ library.
 
 ## 4. Acceptance
@@ -566,3 +566,26 @@ The whole host-facing interface of the Java Provider SDK 0.4.0 (§5 to §9 of th
 - `cargo fmt --check` and `cargo clippy --all-targets -D warnings` are clean for the C crate.
 - No code outside `pwc-provider-cpp/` changes; the existing CI jobs pass.
 - CI has the job `cpp-sdk`.
+
+## 5. Release package
+
+Added after §1 to §4: a prebuilt package on GitHub Releases, as the jar is for the Java SDK, so that a host wallet builds without a Rust toolchain. Version 0.1.0 stays the version of the SDK and of its first package.
+
+| Item | Decision |
+|---|---|
+| Archive | One `pwc-provider-cpp-<version>.zip` holding the directory `pwc-provider-cpp-<version>/`: `include/` (both headers), `src/` (the sources of the C++ library), `lib/<platform>/` (the prebuilt `pwc_provider_c` of linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64, with its import library on Windows), `cmake/` (the package configuration and version files) and `LICENSE` |
+| C++ library | Shipped as sources and compiled by the host's compiler when the host calls `find_package`: the C++ ABI differs between compilers and standard libraries, the C ABI of `pwc_provider_c` does not |
+| Use | The extracted directory in `CMAKE_PREFIX_PATH`, `find_package(pwc_provider_cpp 0.1 REQUIRED)`, then `target_link_libraries(<target> PRIVATE pwc::provider)`, the same target as with `add_subdirectory`. The configuration picks `lib/<platform>/` of the target platform; on any other platform the package is not found, with a message. A package is compatible with requests of the same minor version |
+| Install rules | `cmake --install` of the project's own build, as top-level project, installs this layout with the library of the build platform. The package merges the installed trees of the four platforms |
+| Consumers | The four platforms; on Windows, MSVC, whose import library the package has. On macOS the library's install name is `@rpath/libpwc_provider_c.dylib`; on Windows the host copies the DLL next to its program, for example with `$<TARGET_RUNTIME_DLLS:...>` |
+| CI | Each `cpp-sdk` job installs its build and uploads the tree. `cpp-sdk-package` merges the four trees, checks that each platform's library is there, makes the zip, and builds and runs a test program against the extracted zip. `cpp-sdk-release` runs only on a tag `pwc-provider-cpp-v<version>`, checks the tag against the version, and uploads the zip to the GitHub Release of that tag, which it creates if missing, using the secret `PWC_RELEASE_TOKEN`: a token that may write the contents of this repository |
+| Method | Test first: a test program that finds the package with `find_package`, built and run against the installed tree on each platform and against the zip |
+
+Out of scope: Conan, vcpkg and other package managers; one archive per platform; signing or notarizing the libraries; a debug build of `pwc_provider_c`; MinGW consumers on Windows.
+
+Acceptance:
+
+- On each of the four platforms, `ctest` also installs the build and builds and runs the test program against the installed tree with `find_package`.
+- `ci/package.sh` makes the zip with the libraries of the four platforms, and the test program builds and runs against the extracted zip.
+- A tag `pwc-provider-cpp-v<version>` whose version matches the project's creates a GitHub Release with the zip; such a tag with another version makes the release job fail.
+- Nothing outside `pwc-provider-cpp/` changes except the documents and the CI workflow.

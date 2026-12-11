@@ -40,6 +40,9 @@ set_target_properties(pwc_provider_c PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/include")
 if(WIN32)
     set_target_properties(pwc_provider_c PROPERTIES IMPORTED_IMPLIB "${native_dir}/pwc_provider_c.dll.lib")
+elseif(APPLE)
+    # The install name set by native/build.rs; CMake adds an rpath to the programs only when it knows it.
+    set_target_properties(pwc_provider_c PROPERTIES IMPORTED_SONAME "@rpath/libpwc_provider_c.dylib")
 endif()
 add_dependencies(pwc_provider_c pwc_provider_c_cargo)
 
@@ -58,7 +61,7 @@ function(pwc_warnings target)
     endif()
 endfunction()
 
-add_library(pwc_provider_cpp STATIC
+set(pwc_provider_cpp_sources
     src/backend.cpp
     src/convert.cpp
     src/errors.cpp
@@ -66,6 +69,7 @@ add_library(pwc_provider_cpp STATIC
     src/prompts.cpp
     src/provider.cpp
     src/servers.cpp)
+add_library(pwc_provider_cpp STATIC ${pwc_provider_cpp_sources})
 add_library(pwc::provider ALIAS pwc_provider_cpp)
 target_include_directories(pwc_provider_cpp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(pwc_provider_cpp PUBLIC cxx_std_17)
@@ -80,6 +84,23 @@ function(pwc_copy_dll target)
             COMMAND_EXPAND_LISTS)
     endif()
 endfunction()
+
+# ------------------------------------------------------------------------------------------------------------------
+# Install rules: the layout of the release package, with the C library of this platform in lib/<platform>/
+
+include(cmake/pwc_provider_cpp_platform.cmake)
+pwc_provider_cpp_platform(pwc_platform)
+if(PROJECT_IS_TOP_LEVEL AND pwc_platform)
+    include(CMakePackageConfigHelpers)
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/pwc_provider_cppConfigVersion.cmake"
+        COMPATIBILITY SameMinorVersion ARCH_INDEPENDENT)
+    install(DIRECTORY include/ DESTINATION include)
+    install(FILES ${pwc_provider_cpp_sources} src/convert.hpp src/internal.hpp DESTINATION src)
+    install(FILES ${native_byproducts} DESTINATION "lib/${pwc_platform}")
+    install(FILES cmake/pwc_provider_cppConfig.cmake cmake/pwc_provider_cpp_platform.cmake
+        "${CMAKE_CURRENT_BINARY_DIR}/pwc_provider_cppConfigVersion.cmake" DESTINATION cmake)
+    install(FILES ../LICENSE DESTINATION .)
+endif()
 
 if(NOT PWC_PROVIDER_CPP_TESTS)
     return()
@@ -160,3 +181,13 @@ pwc_copy_dll(pwc_provider_cpp_tests)
 enable_testing()
 include(GoogleTest)
 gtest_discover_tests(pwc_provider_cpp_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 300)
+
+# Installs this build, then builds and runs a program against it with find_package, as a host does with the release
+# package.
+if(pwc_platform)
+    add_test(NAME PackageTest
+        COMMAND "${CMAKE_COMMAND}" "-DPWC_BUILD=${CMAKE_BINARY_DIR}" "-DPWC_CONFIG=$<CONFIG>"
+            "-DPWC_PREFIX=${CMAKE_BINARY_DIR}/package-test/prefix" "-DPWC_WORK=${CMAKE_BINARY_DIR}/package-test/work"
+            "-DPWC_GENERATOR=${CMAKE_GENERATOR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/package/check.cmake")
+    set_tests_properties(PackageTest PROPERTIES TIMEOUT 600)
+endif()

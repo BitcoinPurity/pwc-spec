@@ -136,3 +136,4 @@ Requirements: `input/requirements.md`, "C++ Provider SDK". Tests are GoogleTest 
 | [TASK-CPP-003](TASK-CPP-003.md) | C++ wallet backends, signing prompts, events and state | Done |
 | [TASK-CPP-004](TASK-CPP-004.md) | REMOTE, delegation and the loopback relay from C++ | Done |
 | [TASK-CPP-005](TASK-CPP-005.md) | C++ demo program and CI | Done |
+| [TASK-CPP-006](TASK-CPP-006.md) | Release package on GitHub Releases | Done |

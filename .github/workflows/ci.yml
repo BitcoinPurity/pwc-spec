@@ -358,3 +358,78 @@ jobs:
       # Checks the C crate, builds with CMake and runs the tests, which build remote_peer of pwc-provider and, on
       # macOS and Linux, run pwc-testkit/local_runner.py with the runner's python3 against the demo program.
       - run: ci/build.sh
+      # The installed tree of this platform, which cpp-sdk-package merges into the release package.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pwc-provider-cpp-${{ matrix.platform }}
+          path: pwc-provider-cpp/build/stage/
+          if-no-files-found: error
+
+  cpp-sdk-package:
+    name: C++ Provider SDK release package
+    needs: cpp-sdk
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-cpp
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # One download per platform into build/stages/<platform>/, as in java-sdk-jar.
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-linux-x86_64
+          path: pwc-provider-cpp/build/stages/linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-linux-aarch64
+          path: pwc-provider-cpp/build/stages/linux-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-macos-aarch64
+          path: pwc-provider-cpp/build/stages/macos-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-windows-x86_64
+          path: pwc-provider-cpp/build/stages/windows-x86_64
+      # One zip with the libraries of the four platforms, checked by building a program against it.
+      - run: ci/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pwc-provider-cpp-zip
+          path: pwc-provider-cpp/build/package/*.zip
+          if-no-files-found: error
+
+  # A job of its own for the secret, as java-sdk-publish.
+  cpp-sdk-release:
+    name: Release the C++ Provider SDK
+    # The runner's adapter finds artifacts only in the jobs a job directly needs; the trees come from cpp-sdk.
+    needs: [cpp-sdk, cpp-sdk-package]
+    if: startsWith(github.ref, 'refs/tags/pwc-provider-cpp-v')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-cpp
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-linux-x86_64
+          path: pwc-provider-cpp/build/stages/linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-linux-aarch64
+          path: pwc-provider-cpp/build/stages/linux-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-macos-aarch64
+          path: pwc-provider-cpp/build/stages/macos-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: pwc-provider-cpp-windows-x86_64
+          path: pwc-provider-cpp/build/stages/windows-x86_64
+      - env:
+          PWC_RELEASE_TOKEN: ${{ secrets.PWC_RELEASE_TOKEN }}
+          PWC_REPOSITORY: ${{ github.repository }}
+        run: ci/package.sh --release "${{ github.ref_name }}"

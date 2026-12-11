@@ -741,3 +741,13 @@ Records: `WalletInfo`, `AccountInfo`, `Balance{account_id, network, components, 
 ## 5. Demo program
 
 `pwc-provider-cpp-demo [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]... [--loopback-relay | --loopback-relay-port N] [--delegation]`, with the behavior of the Rust demo binary (section 2.4 of the product specification), including pairing URIs on standard input. `--dir` is for macOS and Linux. SIGINT and SIGTERM close the LOCAL server, which removes the socket file, and the loopback relay, and end the program with status 0. A usage error exits with status 2, a failure to start with status 1.
+
+## 6. CMake package
+
+`find_package(pwc_provider_cpp <version> REQUIRED)` with the extracted release package, or a tree installed with `cmake --install`, in `CMAKE_PREFIX_PATH`; then `target_link_libraries(<target> PRIVATE pwc::provider)`. Version 0.1 matches packages 0.1.x. Targets: `pwc::provider` (static, compiled from the package's sources, C++17) and `pwc_provider_c` (imported shared library). On Windows the program needs `pwc_provider_c.dll` next to it:
+
+```cmake
+add_custom_command(TARGET <target> POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:<target>> $<TARGET_FILE_DIR:<target>>
+    COMMAND_EXPAND_LISTS)
+```

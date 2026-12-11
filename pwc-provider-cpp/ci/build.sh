@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Checks the C crate, then builds the C++ SDK, its demo program and its tests on this agent and runs the tests.
+# Installs the build into build/stage/, the tree of this platform that ci/package.sh merges into the release package.
 # Usage, from pwc-provider-cpp/: ci/build.sh
 set -euo pipefail
 
@@ -16,3 +17,4 @@ esac
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
+cmake --install build --config Release --prefix build/stage
