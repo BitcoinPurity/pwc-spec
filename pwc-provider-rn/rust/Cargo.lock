@@ -1083,9 +1083,12 @@ name = "pwc-provider-rn"
 version = "0.1.0"
 dependencies = [
  "bitcoin",
+ "pwc-loopback-relay",
  "pwc-provider",
  "serde",
  "serde_json",
+ "time",
+ "tokio",
  "uniffi",
 ]
 

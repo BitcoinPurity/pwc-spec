@@ -9,7 +9,7 @@ use crate::convert::name;
 pub enum NativeError {
     /// An invalid argument or value: a `TypeError`.
     Invalid { message: String },
-    /// A closed object: an `Error`.
+    /// A closed object or an answered prompt: an `Error`.
     Failed { message: String },
     /// `details` is JSON text.
     Pwc {
@@ -18,6 +18,10 @@ pub enum NativeError {
         details: Option<String>,
         retryable: Option<bool>,
     },
+    /// `kind` is that of `RemoteError` in TypeScript.
+    Remote { kind: String, message: String },
+    /// `kind` is that of `StateError` in TypeScript.
+    State { kind: String, message: String },
 }
 
 impl std::fmt::Display for NativeError {
@@ -25,6 +29,9 @@ impl std::fmt::Display for NativeError {
         match self {
             NativeError::Invalid { message } | NativeError::Failed { message } => f.write_str(message),
             NativeError::Pwc { code, message, .. } => write!(f, "{code}: {message}"),
+            NativeError::Remote { kind, message } | NativeError::State { kind, message } => {
+                write!(f, "{kind}: {message}")
+            }
         }
     }
 }
@@ -37,10 +44,14 @@ pub fn invalid(message: impl std::fmt::Display) -> NativeError {
     }
 }
 
-pub fn closed() -> NativeError {
+pub fn failed(message: impl std::fmt::Display) -> NativeError {
     NativeError::Failed {
-        message: "closed".into(),
+        message: message.to_string(),
     }
+}
+
+pub fn closed() -> NativeError {
+    failed("closed")
 }
 
 pub fn pwc(e: PwcError) -> NativeError {

@@ -11,6 +11,16 @@ use pwc_provider::backend::{
 use crate::convert::*;
 use crate::error::{invalid, Result};
 
+/// The values of `TransactionRecord::status`, as in the strict schema.
+pub const TRANSACTION_STATUSES: [&str; 6] = [
+    "unconfirmed",
+    "confirmed",
+    "conflicted",
+    "replaced",
+    "dropped",
+    "unknown",
+];
+
 #[derive(uniffi::Record)]
 pub struct JsWalletInfo {
     pub wallet_id: String,

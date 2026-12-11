@@ -31,7 +31,7 @@
     "generate": "scripts/generate.sh",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
-    "test": "node --import tsx --test \"test/*.test.ts\""
+    "test": "node --expose-gc --import tsx --test \"test/*.test.ts\""
   },
   "dependencies": {
     "@ubjs/core": "0.31.0-8"

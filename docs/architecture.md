@@ -549,15 +549,14 @@ pwc-provider-rn/
 │   ├── globals.d.ts           the globals the sources use (console), and the module @ubjs/react-native
 │   ├── types.ts               records, enumerations, Config
 │   ├── errors.ts              PwcError, RemoteError, StateError; conversion of NativeError
-│   ├── config.ts              defaultConfig and the merge of a partial configuration
-│   ├── provider.ts            Provider and the prompt pump
+│   ├── provider.ts            Provider, defaultConfig and the prompt pump
 │   ├── remote.ts              RemoteServer
 │   ├── prompts.ts             the four prompt classes
 │   ├── backend.ts             WalletBackend and its adapter to ForeignBackend
 │   ├── memory.ts              MemoryBackend
 │   ├── api.ts                 the interface, without the player
 │   └── index.ts               the package's entry: imports @ubjs/react-native, then exports api.ts
-├── test/                      node:test, run with tsx over the napi flavor
+├── test/                      node:test, run with tsx over the napi flavor; harness.ts, relay.ts and client.ts help
 └── ci/                        test.sh, android.sh, ios.sh, assemble.sh
 ```
 
@@ -573,7 +572,7 @@ TypeScript layer (src/)  ── generated bindings (jsi2 on React Native, napi i
                                                     pwc-provider: Provider, remote::start, MemoryBackend
 ```
 
-- The TypeScript layer fills in the configuration, converts errors and holds no protocol logic. The records of the generated bindings already have the shape of the package's types (camelCase fields, optional properties, `Date`, `Uint8Array`, `number`); the layer narrows their strings to the string literal types.
+- The TypeScript layer converts errors and holds no protocol logic. The binding fills in the configuration: `NativeProvider::open` takes the items given and keeps the Rust default of the others. The records of the generated bindings already have the shape of the package's types (camelCase fields, optional properties, `Date`, `Uint8Array`, `number`); the layer narrows their strings to the string literal types.
 - Every function of the binding returns `Result<_, NativeError>`. `NativeError` has the variants `Invalid` (an invalid argument or value: `TypeError`), `Failed` (`closed`, an answered prompt, a panic of a simulation control: `Error`), `Pwc` (`PwcError`), `Remote` and `State` (with their kinds); `errors.ts` converts them.
 - JavaScript numbers cross as `f64` and are checked in Rust as safe integers of the right sign, with the messages of the Node.js binding. Times are `SystemTime` (a `Date`), scripts, transactions and PSBTs `Vec<u8>` (`strictByteArrays`), enumerations `String`s checked against their wire names.
 - The binding owns one multi-thread Tokio runtime. Functions that start tasks (`NativeProvider`'s constructors, `NativeRemoteServer::start`) enter it; `pair` runs `Remote::pair` on it and awaits the task, so that the Promise does not depend on the thread the player polls it on.
@@ -593,7 +592,7 @@ TypeScript layer (src/)  ── generated bindings (jsi2 on React Native, napi i
 
 | Component | Use |
 |---|---|
-| `uniffi` 0.31 (feature `tokio`), `async-trait` 0.1, `futures` 0.3 (executor) | The annotations and scaffolding; the async methods of `ForeignBackend`; blocking on them in `HostBackend` |
+| `uniffi` 0.31, `async-trait` 0.1, `futures` 0.3 (executor) | The annotations and scaffolding; the async methods of `ForeignBackend`; blocking on them in `HostBackend` |
 | `pwc-provider`, tokio, bitcoin, serde_json, time | As in section 7 of the first part |
 | `pwc-loopback-relay` (development only) | The relay of the example program |
 | `uniffi-bindgen-react-native` 0.31.0-8 (development only) | The `ubrn` command; it builds itself with cargo on first use |
