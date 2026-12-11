@@ -5,6 +5,8 @@
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 
+# The agent's own Rust, from Homebrew, may come first in PATH; the iOS targets are installed for rustup's toolchain.
+export PATH="$(dirname "$(rustup which cargo)"):$PATH"
 node_install
 npm ci
 npx ubrn build jsi2 ios --config ubrn.config.yaml --release
