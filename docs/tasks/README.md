@@ -124,3 +124,15 @@ The tests are in `pwc-client-js/test/`. R-12 end to end: a request repeated with
 | [TASK-JS-002](TASK-JS-002.md) | Events, parts and relay connections | R-33 (Client side); REMOTE §5.2 to §5.6 (Client side) | Done |
 | [TASK-JS-003](TASK-JS-003.md) | Invitation, pairing, requests, events and resume | R-01, R-02, R-04, R-13, R-16, R-17 | Done |
 | [TASK-JS-004](TASK-JS-004.md) | Delegator operations, end to end against the Rust Provider, and CI | R-26; R-12 end to end | Done |
+
+# Node.js Provider SDK (pwc-provider-node)
+
+Requirements: `input/requirements.md`, "Node.js Provider SDK". Tests are `node:test` tests in `pwc-provider-node/test/`; `ForwardingBackend` is a JavaScript backend over the in-memory one, and `demo.test.ts` runs `pwc-testkit/local_runner.py` against the Node.js demo program.
+
+| Task | Title | Status |
+|---|---|---|
+| [TASK-NODE-001](TASK-NODE-001.md) | Package scaffold, native library and in-memory backend | Done |
+| [TASK-NODE-002](TASK-NODE-002.md) | Provider, LOCAL server, prompts, events and state | Done |
+| [TASK-NODE-003](TASK-NODE-003.md) | JavaScript wallet backends | Done |
+| [TASK-NODE-004](TASK-NODE-004.md) | REMOTE server, delegation and the loopback relay | Done |
+| [TASK-NODE-005](TASK-NODE-005.md) | Demo program, package and CI | Done |

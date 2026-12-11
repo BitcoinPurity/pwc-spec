@@ -1,0 +1,41 @@
+{
+  "name": "@bitcoinpurity/pwc-provider-node",
+  "version": "0.1.0",
+  "description": "Node.js Provider SDK: the Rust PWC Provider through a Node-API binding",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BitcoinPurity/pwc-spec.git",
+    "directory": "pwc-provider-node"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "pwc-provider-node-demo": "dist/demo.js"
+  },
+  "files": [
+    "dist",
+    "natives"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "native": "node scripts/native.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "6.0.3"
+  }
+}

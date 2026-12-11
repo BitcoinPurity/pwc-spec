@@ -518,3 +518,56 @@ The Specification Owner adopted every proposal below on 2026-12-08; `specs/` fol
 
 - The JavaScript example of the Client guide is the file a test runs, and that test passes.
 - PWC-CONFORMANCE-001 §3 and §4 match the repository, and `check_family.py` passes.
+
+# Node.js Provider SDK
+
+Added after the Java Provider SDK 0.4.0. It builds on `pwc-provider/` and `pwc-loopback-relay/` and changes nothing in them, in the Java SDK or in the Clients.
+
+## 1. Goal
+
+Let a Node.js host wallet embed the Rust Provider through a Node-API binding, with the interface of the Java Provider SDK 0.4.0:
+
+- create a Provider with a `Config`, or restore one from a snapshot; save its state;
+- serve it over the LOCAL transport and over the REMOTE transport, pair REMOTE Clients from a pairing URI, and stop serving;
+- run the loopback relay;
+- receive the five kinds of approval prompt and answer them;
+- implement the wallet backend in JavaScript, or use the in-memory backend and its simulation controls;
+- list paired Clients, grants and the delegated principals of a delegator; revoke a grant or a delegated principal, unpair a Client, report wallet changes as events;
+- a demo program with the options of the Rust demo binary.
+
+## 2. Decisions
+
+| Item | Decision |
+|---|---|
+| Form | Node-API binding of the Rust library: a Rust `cdylib` crate with the Node-API functions, and a TypeScript library over it |
+| Location | `pwc-provider-node/`; the binding crate is `pwc-provider-node/native/` and depends on `pwc-provider/` and `pwc-loopback-relay/` by path |
+| Rust binding crates | `napi` 3 (Node-API version 8), `napi-derive` 3, `napi-build` 2 |
+| Node.js | Node.js 22 or later. An ES module package; the TypeScript sources compile to `dist/` with type declarations. TypeScript 6, as in `pwc-client-js/` |
+| Package | `@bitcoinpurity/pwc-provider-node`, version 0.1.0, MIT |
+| Interface | The classes and methods of the Java SDK 0.4.0 under the same names, in JavaScript form: an options object (`directory`, `providerId`) replaces the overloads of `LocalServer.start` and `RemoteServer.start`; records are plain objects with camelCase fields; amounts, counts and heights are `number`s (safe integers); times are `Date`s; durations are milliseconds; scripts, transactions and PSBTs are `Uint8Array`s; transaction ids are lower-case hex strings; enumerations are string literals with their wire names (`watch_only`, `bip322-simple`); a nullable value is `null` |
+| Asynchronous methods | `LoopbackRelay.start`, `RemoteServer.pair` and the `close()` of `LocalServer` and `LoopbackRelay` return Promises; `RemoteServer.close()` returns at once, as the Rust `Remote` is dropped. An open server or relay keeps the Node.js process running |
+| Wallet backend in JavaScript | An object with the methods of `WalletBackend`; each may return its value or a Promise of it, and `wallet` may be left out. They are called on the main JavaScript thread while a Provider thread waits. A thrown `PwcError` keeps its code, message, details and retryable flag; any other exception, or an invalid value, is printed to standard error and gives `INTERNAL_ERROR`, or the empty answer for a method that has no error (as in the Java SDK) |
+| Prompts | The prompt handler is called on the main JavaScript thread, one prompt at a time, in order; the prompt may be answered later. A handler that throws or whose Promise rejects refuses its prompt. A prompt that is never answered is refused when it is garbage-collected; a second answer throws |
+| Errors | `PwcError` (`code`, `message`, `details`, `retryable`), `EndpointError` (`kind`, `path`), `RemoteError` (`kind`), `StateError` (`kind`), with the kinds of the Java SDK; `TypeError` or `RangeError` for invalid arguments |
+| Native library | `pwc_provider_node.node`, in the package directory `natives/<os>-<arch>/`, with `<os>` one of `linux`, `macos`, `windows` and `<arch>` one of `x86_64`, `aarch64`. The environment variable `PWC_PROVIDER_NODE_LIBRARY`, a path to the library, takes precedence |
+| Platforms in the published package | linux-x86_64, linux-aarch64, macos-aarch64, windows-x86_64, as in the Java SDK |
+| Publishing | One npm package with the four native libraries on GitHub Packages, `https://npm.pkg.github.com`. CI publishes on a tag `pwc-provider-node-v<version>`, with the token of the Java SDK's publishing job |
+| Demo program | `dist/demo.js`, also the package's `pwc-provider-node-demo` command, with the options and messages of the Rust demo binary |
+| Behavior | Exactly that of the Rust library: the binding and the TypeScript layer add no protocol logic |
+| Method | Test first (`node:test`) |
+
+## 3. Out of scope
+
+- Everything out of scope for the Rust Provider (section 3 of the first part) and the Java SDK.
+- Rust modules that are not part of the host interface (`methods`, `psbt`, `message`, `balance`, `types`).
+- Platforms other than the four above; Bun and Deno; browsers.
+- Code signing of the native libraries.
+
+## 4. Acceptance
+
+- In `pwc-provider-node/`, `npm ci`, the type check and `npm test` pass on the four platforms. The tests cover every class and method of the interface, the JavaScript backend callbacks for all backend methods, the five prompt kinds, the delegator pairing with `remote_peer --delegator` through a loopback relay started from Node.js, and the demo program.
+- The Node.js demo program in automatic-approval mode passes `pwc-testkit/local_runner.py --pair --allow-destructive` with no failure (macOS and Linux).
+- `cargo fmt --check` and `cargo clippy -D warnings` are clean for the binding crate.
+- The assembled package contains the four native libraries, its compiled JavaScript and its type declarations, and depends on no other package.
+- CI has jobs for the Node.js SDK: build and tests on the four platforms, the package, and publishing on the tag.
+- No file outside `pwc-provider-node/`, the documents and the CI workflow changes.

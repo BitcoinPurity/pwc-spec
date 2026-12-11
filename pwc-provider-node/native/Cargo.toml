@@ -1,0 +1,24 @@
+[package]
+name = "pwc-provider-node"
+version = "0.1.0"
+edition = "2021"
+description = "Node-API binding of pwc-provider for the Node.js Provider SDK"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bitcoin = { version = ">=0.32.8, <0.32.100" }
+napi = { version = "3.17", default-features = false, features = ["napi8", "dyn-symbols", "tokio_rt"] }
+napi-derive = "3.8"
+pwc-loopback-relay = { path = "../../pwc-loopback-relay" }
+pwc-provider = { path = "../../pwc-provider" }
+serde = "1"
+serde_json = "1"
+time = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+
+[build-dependencies]
+napi-build = "2.7"

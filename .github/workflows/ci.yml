@@ -326,3 +326,108 @@ jobs:
           PWC_PACKAGES_USER: ${{ github.actor }}
           PWC_PACKAGES_TOKEN: ${{ secrets.PWC_PACKAGES_TOKEN }}
         run: ci/assemble.sh --publish "${{ github.ref_name }}"
+
+  node-sdk:
+    name: Node.js Provider SDK (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: macos-aarch64
+            runner: macos-latest
+          - platform: windows-x86_64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: pwc-provider-node
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # A private CARGO_HOME, as in the provider job.
+      - if: runner.os != 'Windows'
+        run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt, clippy
+      # Builds and tests on this platform; see the script for Node.js.
+      - run: ci/build.sh ${{ matrix.platform }}
+      # The Buildkite GitHub Actions runner gives run steps no agent token, so artifacts go through the actions.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-${{ matrix.platform }}
+          path: pwc-provider-node/natives/${{ matrix.platform }}/
+          if-no-files-found: error
+
+  node-sdk-package:
+    name: Node.js Provider SDK package
+    needs: node-sdk
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-node
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # One download per platform into natives/<platform>/, as in the java-sdk-jar job.
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-linux-x86_64
+          path: pwc-provider-node/natives/linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-linux-aarch64
+          path: pwc-provider-node/natives/linux-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-macos-aarch64
+          path: pwc-provider-node/natives/macos-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-windows-x86_64
+          path: pwc-provider-node/natives/windows-x86_64
+      # One npm package with the native libraries of the four platforms.
+      - run: ci/assemble.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pwc-provider-node-package
+          path: pwc-provider-node/*.tgz
+          if-no-files-found: error
+
+  # A job of its own, as java-sdk-publish: the secret is referenced only by a job that runs on tags.
+  node-sdk-publish:
+    name: Publish the Node.js Provider SDK
+    # The runner's adapter finds artifacts only in the jobs a job directly needs; the libraries come from node-sdk.
+    needs: [node-sdk, node-sdk-package]
+    if: startsWith(github.ref, 'refs/tags/pwc-provider-node-v')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-node
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-linux-x86_64
+          path: pwc-provider-node/natives/linux-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-linux-aarch64
+          path: pwc-provider-node/natives/linux-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-macos-aarch64
+          path: pwc-provider-node/natives/macos-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-windows-x86_64
+          path: pwc-provider-node/natives/windows-x86_64
+      - env:
+          PWC_PACKAGES_TOKEN: ${{ secrets.PWC_PACKAGES_TOKEN }}
+        run: ci/assemble.sh --publish "${{ github.ref_name }}"

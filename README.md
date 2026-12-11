@@ -14,6 +14,7 @@ Purity Wallet Connect is a family of specifications that lets applications use a
 | [`pwc-provider/`](pwc-provider/) | A Rust Provider implementing Core, LOCAL and the Provider side of REMOTE, delegator pairings included, with an in-memory demo wallet (requirements in [`input/`](input/), design in [`docs/`](docs/)) |
 | [`pwc-loopback-relay/`](pwc-loopback-relay/) | The loopback relay of REMOTE v0.2.0 §5.7: a relay on `127.0.0.1` that a desktop Provider runs for Clients on the same computer, such as a browser extension |
 | [`pwc-provider-java/`](pwc-provider-java/) | The Java Provider SDK: a JNI binding of `pwc-provider/` for Java host wallets, with a demo program |
+| [`pwc-provider-node/`](pwc-provider-node/) | The Node.js Provider SDK: a Node-API binding of `pwc-provider/` for Node.js host wallets, in TypeScript, with a demo program |
 | [`pwc-client/`](pwc-client/) | A Rust Client library: Core v0.2.1 over LOCAL and REMOTE v0.1.0; see [`docs/api-contract.md`](docs/api-contract.md) |
 | [`pwc-client-ffi/`](pwc-client-ffi/) | Bindings of `pwc-client/` for other languages, generated with UniFFI; Python first |
 | [`pwc-client-js/`](pwc-client-js/) | A REMOTE Client in TypeScript, delegator pairings included, for web pages, Manifest V3 service workers (browser extensions) and Node.js; not published |
@@ -63,6 +64,13 @@ cd pwc-provider-java && ./gradlew build
 ./gradlew run --args="--dir /tmp/pwc/run --approve auto"
 ```
 
+The Node.js Provider SDK needs Node.js 22 or later and the same Rust toolchain. `npm run native` builds the native library; the tests pair with `remote_peer` of `pwc-provider/`, which they build, and run the LOCAL runner against the Node.js demo program on macOS and Linux. It is published as `@bitcoinpurity/pwc-provider-node` on GitHub Packages with the native libraries of the four platforms of the Java SDK:
+
+```text
+cd pwc-provider-node && npm ci && npm run native && npm run typecheck && npm test
+node src/demo.ts --dir /tmp/pwc/run --approve auto
+```
+
 The JavaScript Client needs Node.js 22 or later. Its end-to-end tests, and the example of PWC-CLIENT-GUIDE-001 §5.2, run against the Rust demo binary with its loopback relay, so that is built first:
 
 ```text
@@ -78,4 +86,4 @@ Changes are proposed and reviewed as described in PWC-GOVERNANCE-001 §4. Report
 
 ## License
 
-The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-client/`, `pwc-client-ffi/` and `pwc-client-js/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).
+The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-provider-node/`, `pwc-client/`, `pwc-client-ffi/` and `pwc-client-js/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).
