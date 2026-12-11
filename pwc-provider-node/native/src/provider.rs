@@ -1,6 +1,5 @@
 //! `NativeProvider`, `NativeLocalServer` and `NativeRemoteServer`.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
 use napi::bindgen_prelude::{within_runtime_if_available, ClassInstance, Uint8Array};
@@ -268,7 +267,7 @@ fn endpoint_error(e: EndpointError) -> napi::Error {
 #[cfg(unix)]
 fn bind(dir: Option<String>, provider_id: &str) -> Result<local::Endpoint> {
     let dir = match dir {
-        Some(d) => PathBuf::from(d),
+        Some(d) => std::path::PathBuf::from(d),
         None => local::default_directory().ok_or_else(|| {
             kinded(
                 "endpoint",

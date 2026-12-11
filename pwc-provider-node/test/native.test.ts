@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { LIBRARY, loadedFrom, platform } from "../src/native.ts";
 import { tempDir } from "./harness.ts";
@@ -10,7 +11,8 @@ import { ROOT } from "./peer.ts";
 
 /** Where a fresh Node.js process loads the native library from. */
 function loadedInFreshProcess(env: NodeJS.ProcessEnv): string {
-  const script = `import(${JSON.stringify(join(ROOT, "src", "native.ts"))}).then((m) => console.log(m.loadedFrom))`;
+  const specifier = pathToFileURL(join(ROOT, "src", "native.ts")).href;
+  const script = `import(${JSON.stringify(specifier)}).then((m) => console.log(m.loadedFrom))`;
   return execFileSync(process.execPath, ["-e", script], { env, encoding: "utf8" }).trim();
 }
 
