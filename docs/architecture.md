@@ -557,7 +557,7 @@ pwc-provider-rn/
 │   ├── api.ts                 the interface, without the player
 │   └── index.ts               the package's entry: imports @ubjs/react-native, then exports api.ts
 ├── test/                      node:test, run with tsx over the napi flavor; harness.ts, relay.ts and client.ts help
-└── ci/                        test.sh, android.sh, ios.sh, assemble.sh
+└── ci/                        test.sh, android.sh, ios.sh, assemble.sh; common.sh, sourced by them, takes node_install from ../pwc-provider-node/ci/node.sh
 ```
 
 ## 2. Layers
@@ -606,7 +606,7 @@ TypeScript layer (src/)  ── generated bindings (jsi2 on React Native, napi i
 - `npm run generate` builds the debug library and writes the `napi` bindings; `npm run typecheck` and `npm test` need them.
 - CI (`.github/workflows/ci.yml`):
   - `rn-sdk` runs `ci/test.sh` on Linux: `cargo fmt --check` and `clippy` of the binding crate, Node.js 22 from nodejs.org checked against its SHA-256 sums, `npm ci` here and in `pwc-client-js/`, the bindings, the type check and the tests.
-  - `rn-sdk-android` runs `ci/android.sh` on Linux: the Rust targets of the three ABIs, `cargo-ndk`, and `ubrn build jsi2 android --release` with the agent's Android NDK; it uploads `android/src/main/jniLibs/`.
-  - `rn-sdk-ios` runs `ci/ios.sh` on macOS with Xcode: the Rust targets of devices and simulators and `ubrn build jsi2 ios --release`; it uploads `ios/pwc_provider_rn.xcframework`.
-  - `rn-sdk-package` downloads both and runs `ci/assemble.sh`: `ubrn generate jsi2 all`, the build of `dist/`, `npm pack`, and a check of the package's files and dependencies.
+  - `rn-sdk-android` runs `ci/android.sh` on Linux: the Rust targets of the three ABIs, `cargo-ndk` 4.1.2, and `ubrn build jsi2 android --release` with the agent's Android NDK (`ANDROID_NDK_HOME`, or `ANDROID_NDK_LATEST_HOME` of GitHub's Ubuntu images); it uploads `android/src/main/jniLibs/` as `android-libs.tgz`.
+  - `rn-sdk-ios` runs `ci/ios.sh` on macOS with Xcode: the Rust targets `ios.targets` of `ubrn.config.yaml` names (devices, and simulators on Apple silicon and Intel) and `ubrn build jsi2 ios --release`; it uploads `ios/pwc_provider_rn.xcframework` as `ios-xcframework.tgz`. The archives keep their paths whatever the artifact download does with directories.
+  - `rn-sdk-package` needs the three jobs, downloads both archives below `artifacts/` and runs `ci/assemble.sh`: it unpacks them, runs `ubrn generate jsi2 all` on the arm64-v8a library, builds `dist/`, runs `npm pack`, and checks that the package holds `dist/` with the `jsi2` bindings, the library of each ABI, the xcframework's device and simulator slices, the podspec and the Android build files, and depends on `@ubjs/core` only. It needs the Rust toolchain: `ubrn` builds itself with cargo and reads the crate's metadata with it.
   - `rn-sdk-publish` runs only on a tag `pwc-provider-rn-v<version>` and publishes the package with `ci/assemble.sh --publish <tag>`, using the `PWC_PACKAGES_TOKEN` secret through an npm configuration file that names only the environment variable.

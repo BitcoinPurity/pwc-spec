@@ -115,9 +115,9 @@ async function forwarding(t: T & { mock: { method: Function } }, async: boolean)
 }
 
 for (const async of [false, true]) {
-  const kind = async ? "asynchronous" : "synchronous";
+  const kind = async ? "an asynchronous" : "a synchronous";
 
-  test(`a ${kind} backend serves every method as the in-memory backend does`, async (t) => {
+  test(`${kind} backend serves every method as the in-memory backend does`, async (t) => {
     const direct = await connected(t, SCOPES);
     const expected = await readEverything(direct.call);
     const { call, prompts, memory, js } = await forwarding(t, async);
@@ -129,7 +129,7 @@ for (const async of [false, true]) {
     );
   });
 
-  test(`a PwcError of a ${kind} backend is the request's error`, async (t) => {
+  test(`a PwcError of ${kind} backend is the request's error`, async (t) => {
     const { call, js } = await forwarding(t, async);
     js.failures.set("balance", new PwcError("SYNC_INCOMPLETE", "Still syncing", { progress: 0.5 }, true));
     await assert.rejects(call("account.getBalance", { account_id: WPKH }), (e: any) => {
@@ -143,7 +143,7 @@ for (const async of [false, true]) {
     });
   });
 
-  test(`another exception of a ${kind} backend gives INTERNAL_ERROR and is printed`, async (t) => {
+  test(`another exception of ${kind} backend gives INTERNAL_ERROR and is printed`, async (t) => {
     const { call, js, printed } = await forwarding(t, async);
     const bug = new Error("backend bug");
     js.failures.set("utxos", bug);

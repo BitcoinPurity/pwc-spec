@@ -10,6 +10,12 @@ jsi2:
     - armeabi-v7a
     - x86_64
   minIosVersion: "15.1"
+# Devices, and simulators on Apple silicon and Intel Macs; the default depends on the machine that builds.
+ios:
+  targets:
+    - aarch64-apple-ios
+    - aarch64-apple-ios-sim
+    - x86_64-apple-ios
 turboModule:
   entrypoint: src/index.ts
 # The package's own entry and manifest are written by hand.

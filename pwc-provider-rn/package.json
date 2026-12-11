@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "description": "React Native Provider SDK: the Rust PWC Provider over REMOTE, through uniffi-bindgen-react-native",
   "license": "MIT",
+  "author": "BitcoinPurity",
+  "homepage": "https://github.com/BitcoinPurity/pwc-spec/tree/main/pwc-provider-rn",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/BitcoinPurity/pwc-spec.git",

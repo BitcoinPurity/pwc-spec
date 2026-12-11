@@ -147,4 +147,4 @@ Requirements: `input/requirements.md`, "React Native Provider SDK". Tests are `n
 | [TASK-RN-002](TASK-RN-002.md) | Provider, configuration, state and prompt delivery | Done |
 | [TASK-RN-003](TASK-RN-003.md) | REMOTE server and the four prompt kinds | Done |
 | [TASK-RN-004](TASK-RN-004.md) | TypeScript wallet backends and delegation | Done |
-| [TASK-RN-005](TASK-RN-005.md) | Android and iOS libraries, the package and CI | To do |
+| [TASK-RN-005](TASK-RN-005.md) | Android and iOS libraries, the package and CI | Done |

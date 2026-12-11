@@ -10,7 +10,9 @@ CI builds the release library for the three Android ABIs and for iOS devices and
 
 ## Implementation
 
-- `ci/test.sh`, `ci/android.sh`, `ci/ios.sh`, `ci/assemble.sh`
+- `ci/test.sh`, `ci/android.sh`, `ci/ios.sh`, `ci/assemble.sh`, and `ci/common.sh`, which they source
+- `ubrn.config.yaml`: the iOS targets; `package.json`: `author` and `homepage`, which the generated podspec reads
+- `src/index.ts`: without its check of `globalThis.uniffi`, which never ran first: the bindings open the library when `./api` is evaluated, before the entry's body, and `@ubjs/react-native` already throws when its native module is not linked
 - The jobs `rn-sdk`, `rn-sdk-android`, `rn-sdk-ios`, `rn-sdk-package` and `rn-sdk-publish` of `.github/workflows/ci.yml`
 - `README.md`
 

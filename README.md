@@ -15,6 +15,7 @@ Purity Wallet Connect is a family of specifications that lets applications use a
 | [`pwc-loopback-relay/`](pwc-loopback-relay/) | The loopback relay of REMOTE v0.2.0 §5.7: a relay on `127.0.0.1` that a desktop Provider runs for Clients on the same computer, such as a browser extension |
 | [`pwc-provider-java/`](pwc-provider-java/) | The Java Provider SDK: a JNI binding of `pwc-provider/` for Java host wallets, with a demo program |
 | [`pwc-provider-node/`](pwc-provider-node/) | The Node.js Provider SDK: a Node-API binding of `pwc-provider/` for Node.js host wallets, in TypeScript, with a demo program |
+| [`pwc-provider-rn/`](pwc-provider-rn/) | The React Native Provider SDK: a UniFFI binding of `pwc-provider/` over REMOTE for React Native wallets on Android and iOS, in TypeScript, generated with uniffi-bindgen-react-native |
 | [`pwc-client/`](pwc-client/) | A Rust Client library: Core v0.2.1 over LOCAL and REMOTE v0.1.0; see [`docs/api-contract.md`](docs/api-contract.md) |
 | [`pwc-client-ffi/`](pwc-client-ffi/) | Bindings of `pwc-client/` for other languages, generated with UniFFI; Python first |
 | [`pwc-client-js/`](pwc-client-js/) | A REMOTE Client in TypeScript, delegator pairings included, for web pages, Manifest V3 service workers (browser extensions) and Node.js; not published |
@@ -71,6 +72,13 @@ cd pwc-provider-node && npm ci && npm run native && npm run typecheck && npm tes
 node src/demo.ts --dir /tmp/pwc/run --approve auto
 ```
 
+The React Native Provider SDK needs Node.js 22 or later and the same Rust toolchain. `npm run generate` builds the binding crate and its loopback relay example and generates the Node.js bindings; the tests run on Node.js with the JavaScript Client as the Client, whose dependencies are installed first. CI builds the libraries for Android (arm64-v8a, armeabi-v7a, x86_64, with the Android NDK) and iOS (devices and simulators, with Xcode), and publishes `@bitcoinpurity/pwc-provider-rn` on GitHub Packages; an app needs React Native 0.83 or later and adds `@ubjs/react-native` as a direct dependency:
+
+```text
+cd pwc-client-js && npm ci
+cd ../pwc-provider-rn && npm ci && npm run generate && npm run typecheck && npm test
+```
+
 The JavaScript Client needs Node.js 22 or later. Its end-to-end tests, and the example of PWC-CLIENT-GUIDE-001 §5.2, run against the Rust demo binary with its loopback relay, so that is built first:
 
 ```text
@@ -86,4 +94,4 @@ Changes are proposed and reviewed as described in PWC-GOVERNANCE-001 §4. Report
 
 ## License
 
-The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-provider-node/`, `pwc-client/`, `pwc-client-ffi/` and `pwc-client-js/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).
+The documents and the data files (schemas, registry, test vectors) are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). All code, that is the scripts in `pwc-schema/` and `pwc-testkit/`, `pwc-provider/`, `pwc-loopback-relay/`, `pwc-provider-java/`, `pwc-provider-node/`, `pwc-provider-rn/`, `pwc-client/`, `pwc-client-ffi/` and `pwc-client-js/`, is licensed under the [MIT License](LICENSE) (PWC-GOVERNANCE-001 §2.2).
