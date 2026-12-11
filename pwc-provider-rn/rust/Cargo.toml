@@ -1,0 +1,26 @@
+[package]
+name = "pwc-provider-rn"
+version = "0.1.0"
+edition = "2021"
+description = "UniFFI binding of the PWC Provider for the React Native Provider SDK"
+license = "MIT"
+publish = false
+
+[lib]
+name = "pwc_provider_rn"
+# cdylib: Android and the tests on Node.js; staticlib: the iOS xcframework.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+async-trait = "0.1"
+bitcoin = ">=0.32.8, <0.32.100"
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+pwc-provider = { path = "../../pwc-provider" }
+serde = "1"
+serde_json = "1"
+time = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+uniffi = "=0.31"
+
+[dev-dependencies]
+pwc-loopback-relay = { path = "../../pwc-loopback-relay" }

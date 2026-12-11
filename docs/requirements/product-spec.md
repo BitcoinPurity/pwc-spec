@@ -342,3 +342,46 @@ Kept consistent with `input/requirements.md`, "Node.js Provider SDK". Version 0.
 - Platforms other than the four of the package are not supported; Bun, Deno and browsers are not.
 - The library does not create PSBTs or signatures for a JavaScript backend; a JavaScript backend does that itself.
 - A JavaScript backend method that does not answer holds up the Core requests, which wait for it on a Provider thread.
+
+# React Native Provider SDK
+
+Kept consistent with `input/requirements.md`, "React Native Provider SDK". Version 0.1.0. The React Native SDK is a UniFFI binding of `pwc-provider` served over REMOTE: every protocol behavior, value and limit of sections 2 to 5 of the first part, of its REMOTE transport (section 2.6) and of delegation (section 2.1 of "Web pages through a browser extension") applies unchanged.
+
+## 1. Deliverables
+
+| Deliverable | Description |
+|---|---|
+| npm package `@bitcoinpurity/pwc-provider-rn` | `pwc-provider-rn/`: an ES module package with type declarations: Provider, REMOTE server, prompts, backend interface, in-memory backend, errors. It contains `libpwc_provider_rn.so` for Android arm64-v8a, armeabi-v7a and x86_64, `ios/pwc_provider_rn.xcframework` for iOS devices and simulators, the podspec `PwcProviderRn.podspec` and the Android library project that packages the `.so` files. Dependency `@ubjs/core`; the app also installs `@ubjs/react-native` |
+| Published package | On GitHub Packages (`https://npm.pkg.github.com`), published by CI from a tag `pwc-provider-rn-v<version>` |
+| Binding crate `pwc-provider-rn` | `pwc-provider-rn/rust/`, a `cdylib` over `pwc-provider/` with UniFFI 0.31 annotations |
+| Example `loopback_relay` | `cargo run --example loopback_relay` in `pwc-provider-rn/rust/`: a loopback relay on a free port, which prints its URL; for the tests |
+
+## 2. Features
+
+- **Provider**: `Provider.create({ backend, onPrompt, config?, state? })` creates a Provider, or restores one from `state`, the string `saveState()` returned. `pairedClients`, `grants`, `revokeGrant`, `unpairClient`, `delegatedPrincipals`, `revokeDelegated` and `notify` behave as their Rust counterparts. `close()` refuses the prompts that are waiting and those that come later, and releases the handle; a REMOTE server keeps serving until it is closed.
+- **Config**: `defaultConfig()` returns the Rust defaults of the REMOTE items as a new object. `config` of `Provider.create` gives only the items to change; `limits` is merged item by item. An invalid value throws `TypeError`.
+- **REMOTE server**: `RemoteServer.start(provider, { relays, providerId? })` connects to the relays and serves the pairings the Provider has. `pair(uri)` resolves with the `PairedClient` once the User approved and the Client was told, or rejects with a `RemoteError` that tells why not; `close()` closes the relay connections and rejects the waiting calls of `pair`.
+- **Delegation**: with `config.delegation` true a Client may pair as a delegator; the pairing prompt has `isDelegator`, permission prompts of a website have `requester.delegation`, and `delegatedPrincipals` and `revokeDelegated` manage its websites.
+- **Prompts**: `onPrompt` receives each prompt on the JavaScript thread, in order, and the prompt may be answered at once or later. A handler that throws, or whose Promise rejects, refuses its prompt, and the error is printed with `console.error`. A prompt that is never answered is refused when it is garbage-collected; a second answer throws.
+- **TypeScript backend**: an object with the methods of `WalletBackend`; each returns its value or a Promise of it, and `wallet` may be left out. A `PwcError` thrown by a method that can fail becomes the request's error with its code, message, details and `retryable`; any other exception, and an invalid value, is printed with `console.error` and gives `INTERNAL_ERROR`. A method that cannot fail in the Rust trait (`wallets`, `wallet`, `account`, `addresses`, `ownsScript`, `isUnspent`, `feeEstimate`, `ownedOutput`) is treated as answering nothing when it fails.
+- **In-memory backend**: `MemoryBackend.demo()` and all the simulation controls of section 2.3 of the first part. It implements `WalletBackend`, so a host can wrap it; given to a Provider directly, it is used without JavaScript calls.
+
+## 3. Requirements on the host
+
+- React Native 0.83 or later with the new architecture and Hermes; `@ubjs/react-native` 0.31.0-8 as a direct dependency of the app (React Native's autolinking reads only the app's own `package.json`), then `pod install` or a Gradle sync.
+- Android 7.0 (SDK 24) or later on arm64-v8a, armeabi-v7a or x86_64; iOS 15.1 or later.
+- The host keeps `saveState()` in the platform's secure storage: it contains the transport private keys of the pairings, which REMOTE §3 requires to be kept where other applications cannot read them.
+- The host closes the REMOTE server when the app goes to the background and starts it again when it returns, if it wants the connections to come back at once rather than after their reconnection delay (up to 60 seconds, section 2.6 of the first part).
+
+## 4. Tests and continuous integration
+
+- `node:test` tests in `pwc-provider-rn/test/`, on Node.js over the `napi` bindings, cover every class and method, the backend callbacks of a synchronous and an asynchronous TypeScript backend, the four prompt kinds and delegation, end to end with `pwc-client-js` as the Client through the loopback relay of the example program.
+- CI jobs `rn-sdk` (Linux tests), `rn-sdk-android` and `rn-sdk-ios` (the release libraries), `rn-sdk-package` and `rn-sdk-publish` (on the tag).
+
+## 5. Known limitations
+
+- The tests run on Node.js, not on Hermes, a device or a simulator: CI only builds the Android and iOS libraries.
+- `pwc.getCapabilities` reports `provider.platform` `desktop` (requirements, open question RN-1).
+- The library does not create PSBTs or signatures for a TypeScript backend; a TypeScript backend does that itself.
+- A TypeScript backend method that does not answer holds up the Core requests, which wait for it on a Provider thread.
+- A backend value of another type than the declared one, such as an object for an array, cannot be converted by the generated bindings; the method then does not answer. The TypeScript types rule such a value out.

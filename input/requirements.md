@@ -571,3 +571,75 @@ Let a Node.js host wallet embed the Rust Provider through a Node-API binding, wi
 - The assembled package contains the four native libraries, its compiled JavaScript and its type declarations, and depends on no other package.
 - CI has jobs for the Node.js SDK: build and tests on the four platforms, the package, and publishing on the tag.
 - No file outside `pwc-provider-node/`, the documents and the CI workflow changes.
+
+# React Native Provider SDK
+
+Added after the Node.js Provider SDK. It builds on `pwc-provider/` and changes nothing in it, in the other SDKs or in the Clients. The protocol, every Core method, REMOTE and delegation are those of the Rust library; this SDK adds none of its own.
+
+## 1. Goal
+
+Let a React Native wallet on iOS and Android embed the Rust Provider and serve it over REMOTE, with an interface designed for React Native:
+
+- create a Provider with a configuration, or from a saved state; save its state;
+- serve it over REMOTE, delegator pairings included; pair Clients from a pairing URI; stop serving;
+- receive the four kinds of approval prompt of a REMOTE Provider (pairing, permissions, PSBT signing, message signing) and answer them;
+- implement the wallet backend in TypeScript, or use the in-memory backend and its simulation controls;
+- list paired Clients, grants and the delegated principals of a delegator; revoke a grant or a delegated principal, unpair a Client, report wallet changes as events.
+
+## 2. Decisions
+
+| Item | Decision |
+|---|---|
+| Form | A UniFFI binding of the Rust library, and a TypeScript layer over it that is the package's interface |
+| Location | `pwc-provider-rn/`; the binding crate is `pwc-provider-rn/rust/` and depends on `pwc-provider/` by path |
+| Generator | uniffi-bindgen-react-native (`ubrn`) 0.31.0-8 with UniFFI 0.31, both pinned. React Native uses its `jsi2` flavor: the package carries no C++, Java or Objective-C to compile, only TypeScript, `libpwc_provider_rn.so` for each Android ABI and an iOS xcframework, loaded by the player `@ubjs/react-native`, which the app installs. The tests use its `napi` flavor, which runs the same bindings on Node.js through `@ubjs/node` |
+| Generated code | `src/generated/`, the Android build files and the podspec are written by `ubrn` and not committed: the `napi` flavor for the tests, the `jsi2` flavor for the package |
+| React Native | 0.83 or later, the new architecture and Hermes, as `@ubjs/react-native` 0.31.0-8 requires |
+| Platforms | Android arm64-v8a, armeabi-v7a and x86_64, minimum SDK 24; iOS 15.1 or later, devices (arm64) and simulators (arm64, x86_64) |
+| Transport | REMOTE only. The LOCAL transport and the loopback relay are not offered: on a phone no Client reaches a Unix socket, a named pipe or a relay on the wallet's loopback interface |
+| Package | `@bitcoinpurity/pwc-provider-rn`, version 0.1.0, MIT. TypeScript compiled to ES modules in `dist/` with declarations. Dependency `@ubjs/core`; peer dependency `@ubjs/react-native`; both 0.31.0-8 |
+| Interface | Designed for React Native (§2.1) |
+| Threads | The JavaScript thread never waits for the wallet backend: Core requests run on the Provider's threads, which wait for the backend; `pair` is a Promise. Backend methods and prompts are called on the JavaScript thread. The host's calls on the Provider return at once |
+| Behavior | Exactly that of the Rust library. The binding and the TypeScript layer convert values and errors only |
+| Publishing | One npm package with the native libraries of every ABI and the xcframework, on GitHub Packages (`https://npm.pkg.github.com`). CI publishes on a tag `pwc-provider-rn-v<version>`, with the token of the other SDKs' publishing jobs |
+| Method | Test first (`node:test`) |
+
+### 2.1 Interface
+
+| Item | Decision |
+|---|---|
+| Entry | `Provider.create({ backend, onPrompt, config?, state? })`: one options object instead of a constructor and a restore function. `config` is partial; what it leaves out takes the Rust defaults |
+| Configuration | Only the items that act on a REMOTE Provider: `providerName`, `providerVersion`, `limits`, `pairingTimeoutMs`, `approvalTimeoutMs`, `reservationTtlMs`, `promptLimit`, `eventBuffer`, `delegation`. The LOCAL items keep their Rust defaults |
+| State | `saveState()` returns the snapshot as a string, the JSON text of the Rust library, for the platform's secure storage (Keychain, Keystore); `state` restores it |
+| Prompts | `onPrompt(prompt)` is called for each prompt on the JavaScript thread, one at a time, in order. A prompt is a union discriminated by `kind` (`remotePairing`, `permission`, `psbtSign`, `messageSign`) whose request fields are the prompt's own properties; it may be answered later. A prompt never answered is refused when it is garbage-collected; a second answer throws |
+| REMOTE | `RemoteServer.start(provider, { relays, providerId? })`; `pair(uri)` resolves with the paired Client; `close()` stops serving |
+| Absent values | `undefined`, as optional properties; never `null` |
+| Values | Amounts, counts and heights are `number`s (safe integers); times are `Date`s; durations are milliseconds; scripts, transactions and PSBTs are `Uint8Array`s; transaction ids are lower-case hex strings; enumerations are string literals with their wire names |
+| Backend | An object with the methods of the Rust `WalletBackend`; each may return its value or a Promise of it; `wallet` may be left out. A value of another type than the declared one, which the TypeScript types rule out, is not checked |
+| Errors | `PwcError` (`code`, `message`, `details`, `retryable`), `RemoteError` (`kind`), `StateError` (`kind`); `TypeError` for invalid arguments; `Error("closed")` after `close()` |
+| Runtime | The sources compile with the TypeScript library `ES2022` only, without `DOM` and without Node.js types |
+
+## 3. Out of scope
+
+- Everything out of scope for the Rust Provider and the other SDKs.
+- LOCAL, the loopback relay and a demo program.
+- The MOBILE transport (`wake_url`, the `return` parameter).
+- An example app, and tests on Android or iOS devices, simulators or Hermes.
+- React Native before 0.83, and the old architecture.
+- Serving while the app is in the background: the operating system suspends it, and its relay connections reconnect when it returns.
+- `provider.platform` of `pwc.getCapabilities`, which the Rust library reports as `desktop` (§5).
+- Code signing of the native libraries.
+
+## 4. Acceptance
+
+- In `pwc-provider-rn/`: `cargo fmt --check` and `cargo clippy -D warnings` are clean for the binding crate; `npm ci`, the generation of the `napi` bindings, the type check and `npm test` pass on Linux.
+- The tests cover every class and method of the interface, a TypeScript backend for every backend method, the four prompt kinds, and delegation, end to end with `pwc-client-js` as the Client through a loopback relay.
+- CI builds the release library with `ubrn build jsi2` for the three Android ABIs and for iOS devices and simulators, and assembles one package that contains `dist/` with the `jsi2` bindings, the libraries of the three ABIs, the xcframework, the podspec and the Android build files, and that depends on `@ubjs/core` only.
+- CI has jobs for the React Native SDK: Linux tests, the Android and iOS libraries, the package, and publishing on the tag.
+- No file outside `pwc-provider-rn/`, the documents, `README.md` and the CI workflow changes.
+
+## 5. Open question
+
+| ID | Question | Proposal |
+|---|---|---|
+| RN-1 | `pwc.getCapabilities` reports `provider.platform` `desktop`, also from a phone | Add a `platform` item to the Rust `Config` (default `desktop`) and set it to `mobile` from this SDK. That changes `pwc-provider` and the construction of `Config` in the Java and Node.js bindings, so it waits for a decision; Core says that the platform name is not a capability (Core §11) |

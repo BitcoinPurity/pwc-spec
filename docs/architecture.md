@@ -522,3 +522,91 @@ As section 8.3 of the Java SDK, with these JavaScript types: identifiers, networ
   - The `node-sdk` matrix runs `ci/build.sh <platform>` on the four platforms: `cargo fmt --check` and `clippy`, Node.js 22 from nodejs.org checked against its SHA-256 sums, `npm ci`, the library, the type check, the tests and the build. Each job uploads its library as the artifact `node-<platform>`.
   - `node-sdk-package` downloads the four libraries and runs `ci/assemble.sh`, which packs the package and checks that it has `dist/` and all four libraries.
   - `node-sdk-publish` runs only on a tag `pwc-provider-node-v<version>` and publishes the package with `ci/assemble.sh --publish <tag>`, using the `PWC_PACKAGES_TOKEN` secret through an npm configuration file that names only the environment variable.
+
+# React Native Provider SDK
+
+## 1. Modules
+
+```text
+pwc-provider-rn/
+├── package.json, package-lock.json, .npmrc, tsconfig.json, tsconfig.build.json, ubrn.config.yaml
+├── rust/                      Rust cdylib pwc-provider-rn (path dependency on ../../pwc-provider)
+│   ├── Cargo.toml, Cargo.lock, uniffi.toml
+│   ├── src/
+│   │   ├── lib.rs             UniFFI scaffolding, the Tokio runtime
+│   │   ├── error.rs           NativeError, the one error type of the binding
+│   │   ├── convert.rs         numbers, times, identifiers and wire names
+│   │   ├── records.rs         backend records in both directions
+│   │   ├── memory.rs          NativeMemory: the in-memory backend and its controls
+│   │   ├── backend.rs         ForeignBackend, the trait TypeScript implements; HostBackend: WalletBackend over it
+│   │   ├── prompts.rs         NativePrompt and the prompt records
+│   │   ├── provider.rs        NativeProvider, Config and its defaults, Grant, PairedClient, BackendEvent
+│   │   └── remote.rs          NativeRemoteServer
+│   └── examples/
+│       └── loopback_relay.rs  a loopback relay on a free port, for the tests (dev-dependency pwc-loopback-relay)
+├── src/
+│   ├── generated/             written by ubrn, not committed: the napi flavor for the tests, jsi2 for the package
+│   ├── globals.d.ts           the globals the sources use (console), and the module @ubjs/react-native
+│   ├── types.ts               records, enumerations, Config
+│   ├── errors.ts              PwcError, RemoteError, StateError; conversion of NativeError
+│   ├── provider.ts            Provider, defaultConfig and the prompt pump
+│   ├── remote.ts              RemoteServer
+│   ├── prompts.ts             the four prompt classes
+│   ├── backend.ts             WalletBackend and its adapter to ForeignBackend
+│   ├── memory.ts              MemoryBackend
+│   ├── api.ts                 the interface, without the player
+│   └── index.ts               the package's entry: imports @ubjs/react-native, then exports api.ts
+├── test/                      node:test, run with tsx over the napi flavor; harness.ts, relay.ts and client.ts help
+└── ci/                        test.sh, android.sh, ios.sh, assemble.sh; common.sh, sourced by them, takes node_install from ../pwc-provider-node/ci/node.sh
+```
+
+## 2. Layers
+
+```text
+React Native wallet
+   │ Provider, RemoteServer, MemoryBackend   ▲ onPrompt                 ▲ WalletBackend calls
+   ▼                                         │                          │
+TypeScript layer (src/)  ── generated bindings (jsi2 on React Native, napi in the tests) ──► libpwc_provider_rn
+                                                                         │
+                                                                         ▼
+                                                    pwc-provider: Provider, remote::start, MemoryBackend
+```
+
+- The TypeScript layer converts errors and holds no protocol logic. The binding fills in the configuration: `NativeProvider`'s constructors take the items given and keep the Rust default of the others. The records of the generated bindings already have the shape of the package's types (camelCase fields, optional properties, `Date`, `Uint8Array`, `number`); the layer narrows their strings to the string literal types.
+- Every function of the binding returns `Result<_, NativeError>`. `NativeError` has the variants `Invalid` (an invalid argument or value: `TypeError`), `Failed` (`closed`, an answered prompt, a panic of a simulation control: `Error`), `Pwc` (`PwcError`), `Remote` and `State` (with their kinds); `errors.ts` converts them.
+- JavaScript numbers cross as `f64` and are checked in Rust as safe integers of the right sign, with the messages of the Node.js binding. Times are `SystemTime` (a `Date`), scripts, transactions and PSBTs `Vec<u8>` (`strictByteArrays`), enumerations `String`s checked against their wire names.
+- The binding owns one multi-thread Tokio runtime. Functions that start tasks (`NativeProvider`'s constructors, `NativeRemoteServer::start`) enter it; `pair` runs `Remote::pair` on it and awaits the task, so that the Promise does not depend on the thread the player polls it on.
+- `Provider.create` with a `MemoryBackend` calls the constructor `NativeProvider::with_memory`, which gives its `Arc<MemoryBackend>` to the Rust Provider. With any other backend it calls `NativeProvider::with_backend` with the `ForeignBackend` that `backend.ts` makes of it, and the Rust Provider gets a `HostBackend` over it. The two constructors are separate because the generated code converts a TypeScript object to a `ForeignBackend` only as a parameter of its own, not inside an `Option`. `ForeignBackend`'s methods are `async`; `HostBackend` implements the synchronous Rust `WalletBackend` by blocking its thread on each call. The Provider calls the backend from blocking tasks and its event thread, never from the JavaScript thread, and the host's calls never wait for the backend, so a backend that answers on the JavaScript thread cannot deadlock it.
+- `backend.ts` calls the host's method, awaits it, and throws `NativeError.Pwc` for a `PwcError` and `NativeError.Failed` for any other exception, which it prints. `HostBackend` checks each value; an invalid value, or a failure of the generated Rust code to convert it, is reported with `ForeignBackend.report`, which prints it, and gives `INTERNAL_ERROR`, or the empty answer of a method that has no error. A value that the generated TypeScript code cannot convert, of another type than the declared one, rejects outside the promise the runtime awaits, so the call does not answer.
+- Prompts are pulled. `NativeProvider::next_prompt` is `async` and resolves with the next `NativePrompt`, or with nothing once the Provider is closed. `provider.ts` loops on it: it wraps the prompt in the class of its kind and calls `onPrompt`, awaiting it before it takes the next. A `NativePrompt` holds the reply; answering takes it out, dropping it unanswered refuses the prompt, which happens when the object is garbage-collected. `isWithdrawn` is `Sender::is_closed`.
+- `NativeRemoteServer::pair` races `Remote::pair` with the server's closing, as in the Node.js binding.
+- A panic of an in-memory simulation control is caught by UniFFI and thrown as `Error`; it leaves the in-memory backend unusable.
+
+## 3. Generated code
+
+- `ubrn generate napi bindings --library rust/target/debug/libpwc_provider_rn.<so|dylib> --ts-dir src/generated --lib-absolute` (`npm run generate`) writes the bindings the tests use, which open the library they were generated from.
+- `ubrn build jsi2 android --release` and `ubrn build jsi2 ios --release` build the libraries; `ubrn generate jsi2 all` writes the `jsi2` bindings in `src/generated/`, `android/` (`build.gradle`, `AndroidManifest.xml`, an empty `ReactPackage`) and `PwcProviderRn.podspec`. `ubrn.config.yaml` keeps `src/index.ts` and `package.json` from being overwritten.
+- The generated code imports without file extensions, as React Native does. The sources follow it (`moduleResolution` `bundler`); the tests run with `tsx`, which resolves such imports on Node.js.
+
+## 4. Dependencies
+
+| Component | Use |
+|---|---|
+| `uniffi` 0.31, `async-trait` 0.1, `futures` 0.3 (executor) | The annotations and scaffolding; the async methods of `ForeignBackend`; blocking on them in `HostBackend` |
+| `pwc-provider`, tokio, bitcoin, serde_json, time | As in section 7 of the first part |
+| `pwc-loopback-relay` (development only) | The relay of the example program |
+| `uniffi-bindgen-react-native` 0.31.0-8 (development only) | The `ubrn` command; it builds itself with cargo on first use |
+| `@ubjs/core` 0.31.0-8 | The runtime the generated bindings import |
+| `@ubjs/react-native` 0.31.0-8 (peer) | The player on React Native; the app installs it. `.npmrc` sets `legacy-peer-deps`, so that a development install does not fetch React Native |
+| `@ubjs/node` 0.31.0-8, `tsx` 4, TypeScript 6 (development only) | The tests on Node.js; the type check and `dist/` |
+| `pwc-client-js` (tests only) | The REMOTE Client of the end-to-end tests, imported from `../pwc-client-js/src/` with its own `node_modules` |
+
+## 5. Build and distribution
+
+- `npm run generate` builds the debug library and writes the `napi` bindings; `npm run typecheck` and `npm test` need them.
+- CI (`.github/workflows/ci.yml`):
+  - `rn-sdk` runs `ci/test.sh` on Linux: `cargo fmt --check` and `clippy` of the binding crate, Node.js 22 from nodejs.org checked against its SHA-256 sums, `npm ci` here and in `pwc-client-js/`, the bindings, the type check and the tests.
+  - `rn-sdk-android` runs `ci/android.sh` on Linux: the Rust targets of the three ABIs, `cargo-ndk` 4.1.2, the Android NDK r27c from Google's repository, checked against the SHA-1 sum of its index, since the agents have none, and `ubrn build jsi2 android --release`; it uploads `android/src/main/jniLibs/` as `android-libs.tgz`.
+  - `rn-sdk-ios` runs `ci/ios.sh` on macOS with Xcode: the Rust targets `ios.targets` of `ubrn.config.yaml` names (devices, and simulators on Apple silicon and Intel), rustup's toolchain first in `PATH`, ahead of the agent's Homebrew Rust, which has no iOS targets, and `ubrn build jsi2 ios --release`; it uploads `ios/pwc_provider_rn.xcframework` as `ios-xcframework.tgz`. The archives keep their paths whatever the artifact download does with directories.
+  - `rn-sdk-package` needs the three jobs, downloads both archives below `artifacts/` and runs `ci/assemble.sh`: it unpacks them, runs `ubrn generate jsi2 all` on the arm64-v8a library, builds `dist/`, runs `npm pack`, and checks that the package holds `dist/` with the `jsi2` bindings, the library of each ABI, the xcframework's device and simulator slices, the podspec and the Android build files, and depends on `@ubjs/core` only. It needs the Rust toolchain: `ubrn` builds itself with cargo and reads the crate's metadata with it.
+  - `rn-sdk-publish` runs only on a tag `pwc-provider-rn-v<version>` and publishes the package with `ci/assemble.sh --publish <tag>`, using the `PWC_PACKAGES_TOKEN` secret through an npm configuration file that names only the environment variable.

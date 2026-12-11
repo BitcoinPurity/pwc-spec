@@ -1,0 +1,51 @@
+{
+  "name": "@bitcoinpurity/pwc-provider-rn",
+  "version": "0.1.0",
+  "description": "React Native Provider SDK: the Rust PWC Provider over REMOTE, through uniffi-bindgen-react-native",
+  "license": "MIT",
+  "author": "BitcoinPurity",
+  "homepage": "https://github.com/BitcoinPurity/pwc-spec/tree/main/pwc-provider-rn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BitcoinPurity/pwc-spec.git",
+    "directory": "pwc-provider-rn"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "android",
+    "ios",
+    "PwcProviderRn.podspec"
+  ],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "generate": "scripts/generate.sh",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "test": "node --expose-gc --import tsx --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@ubjs/core": "0.31.0-8"
+  },
+  "peerDependencies": {
+    "@ubjs/react-native": "0.31.0-8"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@ubjs/node": "0.31.0-8",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "uniffi-bindgen-react-native": "0.31.0-8"
+  }
+}

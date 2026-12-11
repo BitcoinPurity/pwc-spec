@@ -431,3 +431,130 @@ jobs:
       - env:
           PWC_PACKAGES_TOKEN: ${{ secrets.PWC_PACKAGES_TOKEN }}
         run: ci/assemble.sh --publish "${{ github.ref_name }}"
+
+  rn-sdk:
+    name: React Native Provider SDK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-rn
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # A private CARGO_HOME, as in the provider job.
+      - run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+          components: rustfmt, clippy
+      # Checks the binding crate and runs the tests on Node.js; see the script.
+      - run: ci/test.sh
+
+  rn-sdk-android:
+    name: React Native Provider SDK (Android)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-rn
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # A private CARGO_HOME, as in the provider job.
+      - run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      # The release library of each ABI, with the agent's Android NDK; see the script.
+      - run: ci/android.sh
+      # The libraries go as one archive, which keeps the ABI directories whatever the download does with paths.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rn-android
+          path: pwc-provider-rn/android-libs.tgz
+          if-no-files-found: error
+
+  rn-sdk-ios:
+    name: React Native Provider SDK (iOS)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-rn
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # A private CARGO_HOME, as in the provider job.
+      - run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+      # The release library for devices and simulators as an xcframework; see the script.
+      - run: ci/ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rn-ios
+          path: pwc-provider-rn/ios-xcframework.tgz
+          if-no-files-found: error
+
+  rn-sdk-package:
+    name: React Native Provider SDK package
+    needs: [rn-sdk, rn-sdk-android, rn-sdk-ios]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-rn
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # ubrn builds itself with cargo, and reads the crate's metadata with it. A private CARGO_HOME, as in the
+      # provider job.
+      - run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rn-android
+          path: pwc-provider-rn/artifacts/rn-android
+      - uses: actions/download-artifact@v4
+        with:
+          name: rn-ios
+          path: pwc-provider-rn/artifacts/rn-ios
+      # One npm package with the jsi2 bindings, the Android libraries and the xcframework.
+      - run: ci/assemble.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pwc-provider-rn-package
+          path: pwc-provider-rn/bitcoinpurity-pwc-provider-rn-*.tgz
+          if-no-files-found: error
+
+  # A job of its own, as java-sdk-publish: the secret is referenced only by a job that runs on tags.
+  rn-sdk-publish:
+    name: Publish the React Native Provider SDK
+    # The runner's adapter finds artifacts only in the jobs a job directly needs.
+    needs: [rn-sdk-android, rn-sdk-ios, rn-sdk-package]
+    if: startsWith(github.ref, 'refs/tags/pwc-provider-rn-v')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pwc-provider-rn
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # As in the rn-sdk-package job.
+      - run: echo "CARGO_HOME=$GITHUB_WORKSPACE/.cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rn-android
+          path: pwc-provider-rn/artifacts/rn-android
+      - uses: actions/download-artifact@v4
+        with:
+          name: rn-ios
+          path: pwc-provider-rn/artifacts/rn-ios
+      - env:
+          PWC_PACKAGES_TOKEN: ${{ secrets.PWC_PACKAGES_TOKEN }}
+        run: ci/assemble.sh --publish "${{ github.ref_name }}"
