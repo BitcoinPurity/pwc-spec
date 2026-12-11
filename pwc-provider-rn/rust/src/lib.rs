@@ -7,6 +7,7 @@ use tokio::runtime::Runtime;
 
 uniffi::setup_scaffolding!();
 
+mod backend;
 mod convert;
 mod error;
 mod memory;

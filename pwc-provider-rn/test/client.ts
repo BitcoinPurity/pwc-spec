@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 
 import { Invitation, type Pairing, type Storage } from "../../pwc-client-js/src/index.ts";
-import type { PairedClient, RemotePairingPrompt, RemoteServer } from "../src/api.ts";
-import type { Prompts, T } from "./harness.ts";
+import { RemoteServer, type PairedClient, type RemotePairingPrompt } from "../src/api.ts";
+import { provider, type ProviderOptions, type Prompts, type T } from "./harness.ts";
+import { relay } from "./relay.ts";
 
 const TERMINAL = ["completed", "rejected", "expired", "canceled", "failed"];
 
@@ -79,4 +80,32 @@ export async function whenAnswered(call: Call, method: string, params: Record<st
       return attempt;
     }
   }
+}
+
+/**
+ * A Provider served through a loopback relay, and a Client paired with it that holds `scopes` on the main regtest
+ * wallet.
+ */
+export async function connected(t: T, scopes: string[], options: ProviderOptions = {}) {
+  const url = await relay(t);
+  const h = provider(t, options);
+  const server = RemoteServer.start(h.provider, { relays: [url] });
+  t.after(() => server.close());
+  const { pairing, client } = await pair(t, server, h.prompts, url, { name: "Test app" });
+  const call: Call = (m, params) => pairing.request(m, params);
+  const op = await call("session.requestPermissions", { scopes, idempotency_key: "granted" });
+  const prompt = await h.prompts.next("permission");
+  prompt.grant({ network: "regtest", scopes, walletIds: ["w-regtest-main"], accountIds: [] });
+  assert.equal((await settled(call, op)).state, "completed");
+  return { ...h, call, client, pairing, server, url };
+}
+
+/** The error code of a request that fails. */
+export async function fails(call: Call, method: string, params: Record<string, unknown>): Promise<string> {
+  try {
+    await call(method, params);
+  } catch (e: any) {
+    return e.code;
+  }
+  throw new Error(`${method} succeeded`);
 }

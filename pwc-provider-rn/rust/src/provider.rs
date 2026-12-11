@@ -9,6 +9,7 @@ use pwc_provider::types::{Hash256, Id, Timestamp};
 use serde_json::Value;
 use tokio::sync::{watch, Mutex};
 
+use crate::backend::{ForeignBackend, HostBackend};
 use crate::convert::*;
 use crate::error::{closed, invalid, NativeError, Result};
 use crate::memory::NativeMemory;
@@ -313,14 +314,8 @@ impl NativeProvider {
     pub fn get(&self) -> Result<Arc<Provider>> {
         self.provider.read().unwrap().clone().ok_or_else(closed)
     }
-}
 
-#[uniffi::export]
-impl NativeProvider {
-    /// A Provider on the in-memory backend `memory`, restored from `state` if given.
-    #[uniffi::constructor]
-    pub fn open(memory: Arc<NativeMemory>, config: JsConfigOptions, state: Option<String>) -> Result<Arc<Self>> {
-        let backend: Arc<dyn WalletBackend> = memory.get()?;
+    fn open(backend: Arc<dyn WalletBackend>, config: JsConfigOptions, state: Option<String>) -> Result<Arc<Self>> {
         let config = config_from(config)?;
         // The Provider schedules the expiry of restored grants on the runtime.
         let _runtime = runtime().enter();
@@ -333,6 +328,25 @@ impl NativeProvider {
             prompts: Mutex::new(Some(prompts)),
             closing: watch::channel(false).0,
         }))
+    }
+}
+
+#[uniffi::export]
+impl NativeProvider {
+    /// A Provider on the in-memory backend, which it calls without JavaScript; restored from `state` if given.
+    #[uniffi::constructor]
+    pub fn with_memory(memory: Arc<NativeMemory>, config: JsConfigOptions, state: Option<String>) -> Result<Arc<Self>> {
+        Self::open(memory.get()?, config, state)
+    }
+
+    /// A Provider on a TypeScript backend; restored from `state` if given.
+    #[uniffi::constructor]
+    pub fn with_backend(
+        backend: Arc<dyn ForeignBackend>,
+        config: JsConfigOptions,
+        state: Option<String>,
+    ) -> Result<Arc<Self>> {
+        Self::open(Arc::new(HostBackend::new(backend)), config, state)
     }
 
     /// The next prompt; none once the Provider is closed.

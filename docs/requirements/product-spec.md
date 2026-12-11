@@ -384,3 +384,4 @@ Kept consistent with `input/requirements.md`, "React Native Provider SDK". Versi
 - `pwc.getCapabilities` reports `provider.platform` `desktop` (requirements, open question RN-1).
 - The library does not create PSBTs or signatures for a TypeScript backend; a TypeScript backend does that itself.
 - A TypeScript backend method that does not answer holds up the Core requests, which wait for it on a Provider thread.
+- A backend value of another type than the declared one, such as an object for an array, cannot be converted by the generated bindings; the method then does not answer. The TypeScript types rule such a value out.

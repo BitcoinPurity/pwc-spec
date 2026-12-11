@@ -11,8 +11,8 @@ import {
   RemoteServer,
   type Prompt,
 } from "../src/api.ts";
-import { pair, settled, type Call } from "./client.ts";
-import { provider, waitFor, type T } from "./harness.ts";
+import { connected, pair, settled, type Call } from "./client.ts";
+import { provider, waitFor } from "./harness.ts";
 import { relay } from "./relay.ts";
 
 const WPKH = "a-regtest-wpkh";
@@ -28,20 +28,6 @@ function uri(n: number): string {
 
 function answered(e: unknown) {
   return e instanceof Error && e.constructor === Error && e.message === "the prompt was already answered";
-}
-
-async function paired(t: T, scopes: string[]) {
-  const url = await relay(t);
-  const h = provider(t);
-  const s = RemoteServer.start(h.provider, { relays: [url] });
-  t.after(() => s.close());
-  const { pairing, client } = await pair(t, s, h.prompts, url, { name: "Signing app" });
-  const call: Call = (m, params) => pairing.request(m, params);
-  const op = await call("session.requestPermissions", { scopes, idempotency_key: "p-1" });
-  const prompt = await h.prompts.next("permission");
-  prompt.grant({ network: "regtest", scopes, walletIds: ["w-regtest-main"], accountIds: [] });
-  assert.equal((await settled(call, op)).state, "completed");
-  return { ...h, call, client };
 }
 
 test("a pairing prompt", async (t) => {
@@ -135,7 +121,7 @@ test("a permission prompt, its grant and its checks", async (t) => {
 });
 
 test("a PSBT signing prompt", async (t) => {
-  const { memory, prompts, call } = await paired(t, SCOPES);
+  const { memory, prompts, call } = await connected(t, SCOPES);
   const to = memory.receiveAddress("a-regtest-watch").address;
   const created = (
     await settled(
@@ -151,7 +137,7 @@ test("a PSBT signing prompt", async (t) => {
   const op = await call("psbt.sign", { account_id: WPKH, psbt: created.psbt, idempotency_key: "s" });
   const prompt = await prompts.next("psbtSign");
   assert.ok(prompt instanceof PsbtSignPrompt);
-  assert.equal(prompt.requester.claimedName, "Signing app");
+  assert.equal(prompt.requester.claimedName, "Test app");
   assert.equal(prompt.accountId, WPKH);
   assert.equal(prompt.network, "regtest");
   assert.deepEqual(prompt.inputsToSign, [0]);
@@ -180,13 +166,13 @@ test("a PSBT signing prompt", async (t) => {
 });
 
 test("a message signing prompt", async (t) => {
-  const { prompts, call } = await paired(t, SCOPES);
+  const { prompts, call } = await connected(t, SCOPES);
   const address = (await call("utxo.list", { account_id: WPKH })).utxos[0].address;
   const message = "Zahlung an Café – 支付 ✓  \n\t ";
   const op = await call("message.sign", { account_id: WPKH, address, message, format: "bip322-simple", idempotency_key: "m" });
   const prompt = await prompts.next("messageSign");
   assert.ok(prompt instanceof MessageSignPrompt);
-  assert.equal(prompt.requester.claimedName, "Signing app");
+  assert.equal(prompt.requester.claimedName, "Test app");
   assert.equal(prompt.accountId, WPKH);
   assert.equal(prompt.network, "regtest");
   assert.equal(prompt.address, address);

@@ -1,4 +1,6 @@
-// The wallet the Provider serves.
+// The wallet the Provider serves, and its adapter to the binding's ForeignBackend.
+import { PwcError } from "./errors";
+import { NativeError, type ForeignBackend } from "./generated";
 import type * as T from "./types";
 
 /**
@@ -32,4 +34,47 @@ export interface WalletBackend {
   ): T.MaybePromise<Uint8Array>;
   /** Returns the txid. */
   broadcast(network: string, transaction: Uint8Array): T.MaybePromise<string>;
+}
+
+const PREFIX = "pwc-provider-rn: the wallet backend's";
+
+/**
+ * The backend as the binding calls it: each method awaits the host's and turns its exceptions into the binding's
+ * errors. Another exception than a `PwcError` is printed.
+ */
+export function foreign(b: WalletBackend): ForeignBackend {
+  async function run<V>(method: string, f: () => T.MaybePromise<V>): Promise<V> {
+    try {
+      return await f();
+    } catch (e) {
+      if (e instanceof PwcError) {
+        const details = e.details === undefined ? undefined : JSON.stringify(e.details);
+        throw new NativeError.Pwc({ code: e.code, message: e.message, details, retryable: e.retryable });
+      }
+      console.error(`${PREFIX} ${method} threw:`, e);
+      throw new NativeError.Failed({ message: String(e) });
+    }
+  }
+  return {
+    wallets: () => run("wallets", () => b.wallets()),
+    wallet: (walletId) =>
+      run("wallet", async () => (b.wallet ? b.wallet(walletId) : (await b.wallets()).find((w) => w.walletId === walletId))),
+    account: (accountId) => run("account", () => b.account(accountId)),
+    balance: (accountId, reserved) => run("balance", () => b.balance(accountId, reserved)),
+    receiveAddress: (accountId) => run("receiveAddress", () => b.receiveAddress(accountId)),
+    createAddress: (accountId, label) => run("createAddress", () => b.createAddress(accountId, label)),
+    addresses: (accountId) => run("addresses", () => b.addresses(accountId)),
+    utxos: (accountId, reserved) => run("utxos", () => b.utxos(accountId, reserved)),
+    transactions: (accountId) => run("transactions", () => b.transactions(accountId)),
+    ownsScript: (accountId, scriptPubKey) => run("ownsScript", () => b.ownsScript(accountId, scriptPubKey)),
+    isUnspent: (accountId, outpoint) => run("isUnspent", () => b.isUnspent(accountId, outpoint)),
+    feeEstimate: (network, targetBlocks) => run("feeEstimate", () => b.feeEstimate(network, targetBlocks)),
+    createPsbt: (accountId, request, excluded) => run("createPsbt", () => b.createPsbt(accountId, request, excluded)),
+    ownedOutput: (accountId, outpoint) => run("ownedOutput", () => b.ownedOutput(accountId, outpoint)),
+    signPsbt: (accountId, psbt, inputs) => run("signPsbt", () => b.signPsbt(accountId, psbt, inputs)),
+    signMessage: (accountId, scriptPubKey, message, format) =>
+      run("signMessage", () => b.signMessage(accountId, scriptPubKey, message, format as T.MessageFormat)),
+    broadcast: (network, transaction) => run("broadcast", () => b.broadcast(network, transaction)),
+    report: async (method, message) => console.error(`${PREFIX} ${method} gave an invalid value: ${message}`),
+  };
 }

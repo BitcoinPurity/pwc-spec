@@ -37,11 +37,18 @@ export class Prompts {
   }
 }
 
-export function provider(t: T, options: { config?: ConfigOptions; state?: string; backend?: WalletBackend } = {}) {
+export type ProviderOptions = {
+  config?: ConfigOptions;
+  state?: string;
+  /** The backend over the in-memory one; the in-memory one itself by default. */
+  backend?: (memory: MemoryBackend) => WalletBackend;
+};
+
+export function provider(t: T, options: ProviderOptions = {}) {
   const memory = MemoryBackend.demo();
   const prompts = new Prompts();
   const p = Provider.create({
-    backend: options.backend ?? memory,
+    backend: options.backend?.(memory) ?? memory,
     onPrompt: prompts.push,
     config: options.config,
     state: options.state,

@@ -615,7 +615,7 @@ Let a React Native wallet on iOS and Android embed the Rust Provider and serve i
 | REMOTE | `RemoteServer.start(provider, { relays, providerId? })`; `pair(uri)` resolves with the paired Client; `close()` stops serving |
 | Absent values | `undefined`, as optional properties; never `null` |
 | Values | Amounts, counts and heights are `number`s (safe integers); times are `Date`s; durations are milliseconds; scripts, transactions and PSBTs are `Uint8Array`s; transaction ids are lower-case hex strings; enumerations are string literals with their wire names |
-| Backend | An object with the methods of the Rust `WalletBackend`; each may return its value or a Promise of it; `wallet` may be left out |
+| Backend | An object with the methods of the Rust `WalletBackend`; each may return its value or a Promise of it; `wallet` may be left out. A value of another type than the declared one, which the TypeScript types rule out, is not checked |
 | Errors | `PwcError` (`code`, `message`, `details`, `retryable`), `RemoteError` (`kind`), `StateError` (`kind`); `TypeError` for invalid arguments; `Error("closed")` after `close()` |
 | Runtime | The sources compile with the TypeScript library `ES2022` only, without `DOM` and without Node.js types |
 

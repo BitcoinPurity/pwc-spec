@@ -48,6 +48,18 @@ pub fn u32_of(v: f64, what: &str) -> Result<u32> {
     u32::try_from(uint(v, what)?).map_err(|_| invalid(format!("{what} is too large: {v}")))
 }
 
+pub fn opt_u32(v: Option<f64>, what: &str) -> Result<Option<u32>> {
+    v.map(|v| u32_of(v, what)).transpose()
+}
+
+pub fn int(v: f64, what: &str) -> Result<i64> {
+    if v.fract() == 0.0 && v.abs() <= MAX_SAFE_INTEGER as f64 {
+        Ok(v as i64)
+    } else {
+        Err(invalid(format!("{what} is not a safe integer: {v}")))
+    }
+}
+
 pub fn txid(s: &str) -> Result<bitcoin::Txid> {
     bitcoin::Txid::from_str(s).map_err(|e| invalid(format!("{s:?}: {e}")))
 }

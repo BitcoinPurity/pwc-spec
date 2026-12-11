@@ -4,14 +4,20 @@
 use std::time::SystemTime;
 
 use pwc_provider::backend::{
-    AccountInfo, AddressRecord, Balance, CreateRequest, CreatedPsbt, TransactionRecord, Utxo, WalletInfo, WalletKind,
-    WalletState,
+    AccountInfo, AddressRecord, Balance, CreateRequest, CreatedPsbt, SyncStatus, TransactionRecord, Utxo, WalletInfo,
+    WalletKind, WalletState,
 };
+use pwc_provider::balance::Components;
+use pwc_provider::types::{Address, Hex, Network, Sats, SignedSats};
 
 use crate::convert::*;
 use crate::error::{invalid, Result};
 
-/// The values of `TransactionRecord::status`, as in the strict schema.
+/// The values of the `&'static str` fields, as in the strict schema.
+pub const SYNC_STATES: [&str; 4] = ["synced", "syncing", "offline", "unknown"];
+pub const ADDRESS_ROLES: [&str; 3] = ["receive", "change", "unknown"];
+pub const ADDRESS_STATES: [&str; 3] = ["unused", "used", "unknown"];
+pub const UTXO_RESTRICTIONS: [&str; 5] = ["frozen", "locked", "immature", "unconfirmed", "unknown"];
 pub const TRANSACTION_STATUSES: [&str; 6] = [
     "unconfirmed",
     "confirmed",
@@ -256,6 +262,15 @@ pub fn txout(value: u64, script: &bitcoin::Script) -> JsTxOut {
     }
 }
 
+pub fn create_request(r: &CreateRequest) -> JsCreateRequest {
+    JsCreateRequest {
+        outputs: r.outputs.iter().map(|(s, v)| txout(*v, s)).collect(),
+        fee_rate: r.fee_rate as f64,
+        selected: r.selected.as_ref().map(outpoints),
+        replaceable: r.replaceable,
+    }
+}
+
 pub fn created_psbt(c: &CreatedPsbt) -> JsCreatedPsbt {
     JsCreatedPsbt {
         psbt: c.psbt.serialize(),
@@ -297,6 +312,142 @@ pub fn wallet_state(s: &str) -> Result<WalletState> {
     })
 }
 
+fn network(s: String) -> Result<String> {
+    Ok(parse::<Network>(s)?.0)
+}
+
+fn sats(v: f64, what: &str) -> Result<Sats> {
+    Ok(Sats(uint(v, what)?))
+}
+
+pub fn from_wallet_info(w: JsWalletInfo) -> Result<WalletInfo> {
+    Ok(WalletInfo {
+        wallet_id: parse(w.wallet_id)?,
+        display_name: parse(w.display_name)?,
+        network: network(w.network)?,
+        kind: wallet_kind(&w.kind)?,
+        state: wallet_state(&w.state)?,
+        account_ids: parse_all(w.account_ids)?,
+    })
+}
+
+/// Unknown method names are left out.
+pub fn from_account_info(a: JsAccountInfo) -> Result<AccountInfo> {
+    let methods = a
+        .methods
+        .iter()
+        .filter_map(|m| {
+            pwc_provider::methods::METHODS
+                .iter()
+                .find(|s| s.name == m)
+                .map(|s| s.name)
+        })
+        .collect();
+    Ok(AccountInfo {
+        account_id: parse(a.account_id)?,
+        wallet_id: parse(a.wallet_id)?,
+        display_name: parse(a.display_name)?,
+        network: network(a.network)?,
+        can_sign: a.can_sign,
+        script_type: parse(a.script_type)?,
+        methods,
+    })
+}
+
+pub fn from_balance(b: JsBalance) -> Result<Balance> {
+    let c = b.components;
+    let components = Components {
+        confirmed_sats: sats(c.confirmed_sats, "confirmedSats")?,
+        pending_self_sats: sats(c.pending_self_sats, "pendingSelfSats")?,
+        pending_external_sats: sats(c.pending_external_sats, "pendingExternalSats")?,
+        pending_outgoing_sats: sats(c.pending_outgoing_sats, "pendingOutgoingSats")?,
+        unconfirmed_delta_sats: SignedSats(int(c.unconfirmed_delta_sats, "unconfirmedDeltaSats")?),
+        spendable_sats: sats(c.spendable_sats, "spendableSats")?,
+        locked_sats: sats(c.locked_sats, "lockedSats")?,
+        immature_sats: sats(c.immature_sats, "immatureSats")?,
+    };
+    Ok(Balance {
+        account_id: parse(b.account_id)?,
+        network: network(b.network)?,
+        components,
+        updated_at: from_time(b.updated_at)?,
+        sync: SyncStatus {
+            state: static_str(&b.sync.state, &SYNC_STATES)?,
+            tip_height: opt_u32(b.sync.tip_height, "tipHeight")?,
+        },
+    })
+}
+
+pub fn from_address_record(a: JsAddressRecord) -> Result<AddressRecord> {
+    Ok(AddressRecord {
+        account_id: parse(a.account_id)?,
+        network: network(a.network)?,
+        address: parse::<Address>(a.address)?.0,
+        role: static_str(&a.role, &ADDRESS_ROLES)?,
+        state: static_str(&a.state, &ADDRESS_STATES)?,
+        label: a.label.map(parse).transpose()?,
+    })
+}
+
+pub fn from_utxo(u: JsUtxo) -> Result<Utxo> {
+    Ok(Utxo {
+        txid: parse(u.txid)?,
+        vout: u32_of(u.vout, "vout")?,
+        account_id: parse(u.account_id)?,
+        network: network(u.network)?,
+        value_sats: sats(u.value_sats, "valueSats")?,
+        confirmations: u32_of(u.confirmations, "confirmations")?,
+        block_height: opt_u32(u.block_height, "blockHeight")?,
+        address: parse::<Address>(u.address)?.0,
+        script_pub_key: Hex(u.script_pub_key),
+        spendable: u.spendable,
+        restrictions: u
+            .restrictions
+            .iter()
+            .map(|r| static_str(r, &UTXO_RESTRICTIONS))
+            .collect::<Result<_>>()?,
+        is_change: u.is_change,
+    })
+}
+
+pub fn from_transaction_record(r: JsTransactionRecord) -> Result<TransactionRecord> {
+    Ok(TransactionRecord {
+        account_id: parse(r.account_id)?,
+        network: network(r.network)?,
+        txid: parse(r.txid)?,
+        status: static_str(&r.status, &TRANSACTION_STATUSES)?,
+        confirmations: u32_of(r.confirmations, "confirmations")?,
+        block_height: opt_u32(r.block_height, "blockHeight")?,
+        first_seen_at: r.first_seen_at.map(from_time).transpose()?,
+        confirmed_at: r.confirmed_at.map(from_time).transpose()?,
+        net_change_sats: SignedSats(int(r.net_change_sats, "netChangeSats")?),
+        fee_sats: r.fee_sats.map(|f| sats(f, "feeSats")).transpose()?,
+        replaced_by_txid: r.replaced_by_txid.map(parse).transpose()?,
+    })
+}
+
+pub fn from_txout(o: JsTxOut) -> Result<bitcoin::TxOut> {
+    Ok(bitcoin::TxOut {
+        value: bitcoin::Amount::from_sat(uint(o.value_sats, "valueSats")?),
+        script_pubkey: bitcoin::ScriptBuf::from_bytes(o.script_pub_key),
+    })
+}
+
+pub fn from_created_psbt(c: JsCreatedPsbt) -> Result<CreatedPsbt> {
+    Ok(CreatedPsbt {
+        psbt: psbt(&c.psbt)?,
+        fee: uint(c.fee, "fee")?,
+        vsize: uint(c.vsize, "vsize")?,
+        change_output_indexes: indexes(c.change_output_indexes, "changeOutputIndexes")?,
+        inputs: from_outpoints(c.inputs)?,
+    })
+}
+
+/// A `SignedPsbt` as the PSBT and the indexes of the inputs that gained a signature.
+pub fn from_signed_psbt(s: JsSignedPsbt) -> Result<(bitcoin::Psbt, Vec<u32>)> {
+    Ok((psbt(&s.psbt)?, indexes(s.signed_inputs, "signedInputs")?))
+}
+
 pub fn from_outpoint(o: JsOutPoint) -> Result<bitcoin::OutPoint> {
     Ok(bitcoin::OutPoint {
         txid: txid(&o.txid)?,
@@ -312,12 +463,7 @@ pub fn from_create_request(r: JsCreateRequest) -> Result<CreateRequest> {
     let outputs = r
         .outputs
         .into_iter()
-        .map(|o| {
-            Ok((
-                bitcoin::ScriptBuf::from_bytes(o.script_pub_key),
-                uint(o.value_sats, "valueSats")?,
-            ))
-        })
+        .map(|o| from_txout(o).map(|o| (o.script_pubkey, o.value.to_sat())))
         .collect::<Result<_>>()?;
     Ok(CreateRequest {
         outputs,

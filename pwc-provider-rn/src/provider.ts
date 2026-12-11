@@ -1,5 +1,5 @@
 // The Provider: Core semantics, state and approval flow, implemented by the Rust library.
-import type { WalletBackend } from "./backend";
+import { foreign, type WalletBackend } from "./backend";
 import { call } from "./errors";
 import { defaultConfig as nativeDefaultConfig, NativeProvider, type NativeProviderInterface } from "./generated";
 import { MemoryBackend, memories } from "./memory";
@@ -58,8 +58,12 @@ export class Provider {
    * the prompts from now on.
    */
   static create(options: ProviderOptions): Provider {
-    const memory = options.backend instanceof MemoryBackend ? memories.get(options.backend)! : undefined;
-    const native = call(() => NativeProvider.open(memory!, options.config ?? {}, options.state));
+    const { backend: b, config = {}, state } = options;
+    const native = call(() =>
+      b instanceof MemoryBackend
+        ? NativeProvider.withMemory(memories.get(b)!, config, state)
+        : NativeProvider.withBackend(foreign(b), config, state),
+    );
     deliver(native, options.onPrompt);
     return new Provider(native);
   }

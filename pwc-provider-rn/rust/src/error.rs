@@ -62,3 +62,10 @@ pub fn pwc(e: PwcError) -> NativeError {
         retryable: e.retryable,
     }
 }
+
+/// A failure of the generated code to convert a value of the TypeScript backend.
+impl From<uniffi::UnexpectedUniFFICallbackError> for NativeError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        invalid(e.reason)
+    }
+}
