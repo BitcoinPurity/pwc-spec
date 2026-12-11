@@ -448,3 +448,77 @@ pwc-client-js/
 - Every state change goes to `Storage` first and takes effect outside afterwards, so that a process ended at any point resumes in a state the Provider agrees with. `resume(storage)` reads the records, opens the connections and continues.
 - `pairing.ts` keeps the outstanding requests in memory only: after a restart the caller repeats them with the same `idempotency_key`.
 - The sources and the examples compile with `tsc`; the tests run with `node --test`. The end-to-end tests and the test of the guide's example start the Rust demo binary on a free port of the loopback relay; the latter also checks that PWC-CLIENT-GUIDE-001 §5.2 quotes the example as it is.
+
+# Node.js Provider SDK
+
+## 1. Modules
+
+```text
+pwc-provider-node/
+├── package.json, package-lock.json, tsconfig.json, tsconfig.build.json
+├── native/                    Rust cdylib pwc-provider-node (path dependencies on ../../pwc-provider, ../../pwc-loopback-relay)
+│   └── src/
+│       ├── lib.rs             Config and its defaults, the default endpoint directory
+│       ├── convert.rs         error encoding, wire names, safe integers, Date
+│       ├── records.rs         backend records in both directions
+│       ├── provider.rs        NativeProvider, NativeLocalServer, NativeRemoteServer
+│       ├── memory.rs          NativeMemory: the in-memory backend and its controls
+│       ├── backend.rs         JsBackend: WalletBackend over a JavaScript function; BackendReply
+│       ├── prompts.rs         the prompt task, prompt records and PromptReply
+│       └── loopback.rs        NativeLoopbackRelay
+├── src/
+│   ├── native.ts              loads the library; the types of its classes
+│   ├── types.ts               records, enumerations, Config
+│   ├── errors.ts              PwcError, EndpointError, RemoteError, StateError; conversion of native errors
+│   ├── provider.ts            Provider, defaultConfig, defaultLimits
+│   ├── servers.ts             LocalServer, RemoteServer, LoopbackRelay
+│   ├── prompts.ts             Prompt and its five subclasses; the prompt dispatcher
+│   ├── backend.ts             WalletBackend; the backend dispatcher
+│   ├── memory.ts              MemoryBackend
+│   ├── index.ts               the package's exports
+│   └── demo.ts                demo program
+├── scripts/native.ts          cargo build --release, then copies the library to natives/<os>-<arch>/
+└── ci/                        node.sh, build.sh, assemble.sh
+```
+
+## 2. Layers
+
+```text
+Node.js host wallet
+   │ Provider, the servers, MemoryBackend     ▲ prompt handler            ▲ WalletBackend calls
+   ▼                                          │                           │
+TypeScript layer ──Node-API──► pwc_provider_node.node ── prompt task      JsBackend ◄── Provider threads
+                                    │                    (thread-safe functions, main thread)
+                                    ▼
+                               pwc-provider: Provider, local::serve, remote::start; pwc-loopback-relay
+```
+
+- The TypeScript layer converts arguments and errors and holds no protocol logic. Native errors carry `pwc-native:` and a JSON object (`invalid`, `closed`, `pwc`, `endpoint`, `remote`, `state`), which `errors.ts` turns into `TypeError`, `Error`, `PwcError`, `EndpointError`, `RemoteError` or `StateError`; Node-API's own argument errors become `TypeError`.
+- napi-rs's multi-thread tokio runtime runs every server, connection and prompt task. Native functions that start tasks enter it.
+- `Provider.create` with a `MemoryBackend` passes its `Arc<MemoryBackend>` to the Rust Provider. With any other backend it passes a `JsBackend`, which holds a weak thread-safe function: each call sends a `BackendCall` and a `BackendReply` to the main thread and the Provider thread waits on a channel. The dispatcher awaits the backend method and calls the reply's method of the same name, which converts and checks the value; `error` carries a `PwcError`, `fail` any other failure. A reply that is garbage-collected unanswered fails the call.
+- The Provider calls the backend from blocking tasks and its event thread, never from the main thread, and the host's calls never wait for the backend, so a backend that answers on the main thread cannot deadlock it.
+- A tokio task receives from the `PromptReceiver` and calls the prompt dispatcher with the prompt's record and a `PromptReply` that holds the `oneshot::Sender`. Answering takes the sender out; a reply garbage-collected unanswered drops it, which refuses the prompt. `isWithdrawn` is `Sender::is_closed`.
+- The thread-safe functions are weak, so they do not keep the process running; each open `LocalServer`, `RemoteServer` and `LoopbackRelay` holds a timer until it is closed.
+- `LocalServer.start` calls `local::bind` (`local::bind_pipe` on Windows) and spawns `local::serve`; `close` aborts that task and resolves after it has ended, when the socket file is gone. `RemoteServer.pair` races `Remote::pair` with the server's closing.
+- Panics of the in-memory simulation controls are caught and thrown as `Error`.
+
+## 3. Value mapping
+
+As section 8.3 of the Java SDK, with these JavaScript types: identifiers, networks, addresses and transaction ids are `string`s; `u32`, `u64` and signed amounts are `number`s, refused when not safe integers of the right sign; `Timestamp` is a `Date` (milliseconds, years 0 to 9999); scripts, transactions and PSBTs are `Uint8Array`s; enumerations are string literals with their wire names; `Option<T>` is `null`; `Provider::grants` values become `Grant` objects.
+
+## 4. Dependencies
+
+| Component | Use |
+|---|---|
+| `napi` 3 (Node-API 8, `tokio_rt`, `dyn-symbols`), `napi-derive` 3, `napi-build` 2 | Node-API functions, classes and objects; thread-safe functions |
+| `pwc-provider`, `pwc-loopback-relay`, tokio, bitcoin, serde, serde_json, time | As in section 7 of the first part |
+| TypeScript 6, `@types/node` 22 (development only) | Type check and the compiled `dist/` |
+| `remote_peer` of `pwc-provider/` (tests only) | The relay and the REMOTE Client the tests pair with; the tests build it with cargo |
+
+## 5. Build and distribution
+
+- `npm run native` builds this platform's library and copies it to `natives/<os>-<arch>/pwc_provider_node.node`; `npm run build` compiles `src/` to `dist/`. The package's `files` are `dist` and `natives`.
+- CI (`.github/workflows/ci.yml`), as the Java SDK's jobs:
+  - The `node-sdk` matrix runs `ci/build.sh <platform>` on the four platforms: `cargo fmt --check` and `clippy`, Node.js 22 from nodejs.org checked against its SHA-256 sums, `npm ci`, the library, the type check, the tests and the build. Each job uploads its library as the artifact `node-<platform>`.
+  - `node-sdk-package` downloads the four libraries and runs `ci/assemble.sh`, which packs the package and checks that it has `dist/` and all four libraries.
+  - `node-sdk-publish` runs only on a tag `pwc-provider-node-v<version>` and publishes the package with `ci/assemble.sh --publish <tag>`, using the `PWC_PACKAGES_TOKEN` secret through an npm configuration file that names only the environment variable.

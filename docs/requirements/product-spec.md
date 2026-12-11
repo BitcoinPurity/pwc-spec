@@ -301,3 +301,44 @@ The delegation switch, the delegator flag of the pairing prompt, the origin and 
 - Milestone 4: the test kit's vectors, the official NIP-44 vectors, the Client tests R-01, R-02, R-04, R-13, R-16, R-17, R-26 and the Client side of R-33, and end-to-end tests through the loopback relay against the Rust demo binary. A new CI job `client-js`.
 - Milestone 5: the example of PWC-CLIENT-GUIDE-001 §5.2 runs against the Rust demo binary in the `client-js` job, which also checks that the guide quotes it as it is.
 - BROWSER tests B-01 to B-21 need a browser and an extension and are not run here.
+
+# Node.js Provider SDK
+
+Kept consistent with `input/requirements.md`, "Node.js Provider SDK". Version 0.1.0. The Node.js SDK is a Node-API binding of `pwc-provider` with the interface of the Java Provider SDK 0.4.0 (section 6, and section 2.3 of "Web pages through a browser extension"): every protocol behavior, value and limit of sections 2 to 5 of the first part applies unchanged.
+
+## 1. Deliverables
+
+| Deliverable | Description |
+|---|---|
+| npm package `@bitcoinpurity/pwc-provider-node` | `pwc-provider-node/`: an ES module package with type declarations: Provider, LOCAL server, REMOTE server, loopback relay, prompts, backend interface, in-memory backend, errors. No dependencies. The published package contains the native library `pwc_provider_node.node` for linux-x86_64, linux-aarch64, macos-aarch64 and windows-x86_64; a local build contains that of the build platform |
+| Published package | On GitHub Packages (`https://npm.pkg.github.com`), published by CI from a tag `pwc-provider-node-v<version>` |
+| Binding crate `pwc-provider-node` | `pwc-provider-node/native/`, a `cdylib` over `pwc-provider/` and `pwc-loopback-relay/`, with napi-rs 3 |
+| Demo program | `dist/demo.js`, the package's `pwc-provider-node-demo` command, with the options of the Rust demo binary |
+
+## 2. Features
+
+- **Provider**: `Provider.create(backend, config, prompts)` or `Provider.withState(backend, config, prompts, snapshot)`. `saveState`, `config`, `pairedClients`, `grants`, `revokeGrant`, `unpairClient`, `notify`, `delegatedPrincipals` and `revokeDelegated` behave as their Rust counterparts. `close()` releases the handle; servers and their connections keep the Provider running.
+- **Config**: `defaultConfig()` and `defaultLimits()` return the Rust defaults as new plain objects, changed with a spread. An invalid configuration throws `TypeError`.
+- **LOCAL server**: `LocalServer.start(provider, { directory?, providerId? })` binds the endpoint as in section 2.1 and serves in the background; `close()` resolves once the socket file is removed. Connections already open keep running.
+- **REMOTE server**: `RemoteServer.start(provider, relays, { providerId? })`; `pair(uri)` resolves with the `PairedClient` or rejects with a `RemoteError` that tells why not; `close()` closes the relay connections and rejects the waiting calls of `pair`.
+- **Delegation and loopback relay**: as section 2.3 of "Web pages through a browser extension"; `LoopbackRelay.start(port)` resolves once the relay listens.
+- **Prompts**: the handler receives each prompt on the main JavaScript thread, in order, and may answer at once or later. A handler that throws or whose Promise rejects refuses its prompt, and the error is printed. A prompt that is never answered is refused when it is garbage-collected; a second answer throws.
+- **JavaScript backend**: an object with the methods of `WalletBackend`; each returns its value or a Promise of it, and `wallet` may be left out. A `PwcError` thrown by a method that can fail becomes the request's error with its code, message, details and `retryable`; any other exception, and an invalid value, is printed and gives `INTERNAL_ERROR`. A method that cannot fail in the Rust trait (`wallets`, `wallet`, `account`, `addresses`, `ownsScript`, `isUnspent`, `feeEstimate`, `ownedOutput`) is treated as answering nothing when it fails.
+- **In-memory backend**: `MemoryBackend.demo()` and all the simulation controls of section 2.3 of the first part. It implements `WalletBackend`, so a host can wrap it; given to a Provider directly, it is used without JavaScript calls.
+- **Process lifetime**: an open server or relay keeps the Node.js process running until it is closed.
+
+## 3. Requirements on the host
+
+- Node.js 22 or later, on one of the four platforms of the package.
+- The native library is loaded from the package's `natives/<os>-<arch>/`, or from the path in the environment variable `PWC_PROVIDER_NODE_LIBRARY`.
+
+## 4. Tests and continuous integration
+
+- `node:test` tests in `pwc-provider-node/test/` cover every class and method, the backend callbacks of a synchronous and an asynchronous JavaScript backend, the five prompt kinds, REMOTE pairings with `remote_peer` of `pwc-provider/` (delegator included, through a loopback relay started from Node.js), and the demo program, which passes `pwc-testkit/local_runner.py --pair --allow-destructive` with no failure. The tests that start the demo program are skipped on Windows, where it has no `--dir`.
+- CI jobs `node-sdk` (the four platforms), `node-sdk-package` and `node-sdk-publish` (on the tag).
+
+## 5. Known limitations
+
+- Platforms other than the four of the package are not supported; Bun, Deno and browsers are not.
+- The library does not create PSBTs or signatures for a JavaScript backend; a JavaScript backend does that itself.
+- A JavaScript backend method that does not answer holds up the Core requests, which wait for it on a Provider thread.

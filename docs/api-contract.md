@@ -668,3 +668,80 @@ The Core methods by name: `getCapabilities`, `getSessionInfo`, `requestPermissio
 | The storage fails | Its error; the step stops. A pairing that cannot save a message it received ends as by `close()` |
 
 Storage keys start with `pwc/`. Values are JSON text; a pairing's record holds its transport private key, which the extension keeps where BROWSER §7.3 says.
+
+# Node.js Provider SDK
+
+Package `@bitcoinpurity/pwc-provider-node`, version 0.1.0. Sections 1 to 7 of the first part apply unchanged. The members are those of the Java SDK 0.4.0 (section 8, and section 3 of "Web pages through a browser extension"), in the JavaScript form of this section. Records are plain objects; a nullable field is `null`.
+
+## 1. Provider and servers
+
+| Member | Rust counterpart | Notes |
+|---|---|---|
+| `Provider.create(backend, config, prompts)` | `Provider::new` | `TypeError` for an invalid `config` |
+| `Provider.withState(backend, config, prompts, snapshot: Uint8Array)` | `Provider::with_state` | Throws `StateError` with kind `CORRUPT` or `UNSUPPORTED_VERSION` |
+| `saveState(): Uint8Array`, `config(): Config` | `save_state`, `config` | `config()` returns a copy |
+| `pairedClients()`, `grants()`, `revokeGrant(grantId)`, `unpairClient(clientId)` | `paired_clients`, `grants`, `revoke_grant`, `unpair_client` | |
+| `delegatedPrincipals(clientId)`, `revokeDelegated(clientId)` | `delegated_principals`, `revoke_delegated` | |
+| `notify(event: BackendEvent)` | `notify` | `TypeError` for an invalid event |
+| `close()` | dropping the `Arc` | Later calls throw `Error("closed")` |
+| `defaultConfig()`, `defaultLimits()` | `Config::default()`, `Limits::default()` | A new object at each call |
+| `LocalServer.PROVIDER_ID`, `LocalServer.defaultDirectory(): string \| null` | `PROVIDER_ID`, `local::default_directory` | `null` on Windows |
+| `LocalServer.start(provider, { directory?, providerId? })` | `local::bind` (`local::bind_pipe` on Windows), `local::serve` | `directory` defaults to `defaultDirectory()`, `providerId` to `PROVIDER_ID`; `directory` on Windows throws `Error`. Throws `EndpointError` |
+| `path(): string`, `close(): Promise<void>` | `Endpoint::path`, ending `serve` | `close` resolves after the socket file is removed; twice is harmless |
+| `RemoteServer.start(provider, relays, { providerId? })` | `remote::start` | Throws `RemoteError` with kind `INVALID_RELAY` |
+| `pair(uri): Promise<PairedClient>` | `Remote::pair` | Rejects with `RemoteError`, or with `Error("closed")` when the server is closed, also while it waits |
+| `close(): void` of `RemoteServer` | dropping the `Remote` | |
+| `LoopbackRelay.start(port): Promise<LoopbackRelay>` | `LoopbackRelay::start` | Port 0 takes any free port. `RangeError` for a port that is not an integer from 0 to 65535; `EndpointError` of kind `IO`, with an empty path, for a taken port |
+| `url(): string`, `close(): Promise<void>` | `url`, `close` | `ws://127.0.0.1:<port>`; `close` resolves once the connections are closed |
+
+`Config`: `providerName`, `providerVersion`, `limits`, `helloTimeoutMs`, `authTimeoutMs`, `pairingTimeoutMs`, `approvalTimeoutMs`, `reservationTtlMs`, `pairingLimit`, `authFailureLimit` (`{ max, windowMs }`), `authFailureDelayMs`, `promptLimit`, `eventBuffer` (positive), `delegation`. `Limits`: `maxPageSize`, `maxPsbtBytes`, `maxCombinePsbts`, `maxRawTransactionBytes`, `maxMessageBytes`, `maxConcurrentOperations`, `operationRetentionSeconds`, `highFeeRate` (sat/kvB).
+
+`PairedClient`: `clientId`, `claimedName`, `claimedDescription`, `pairedAt`, `lastConnectedAt` (`Date`), `peer` (`{ pid, executable }`), `remote` (`{ clientKey, relays }` or `null`), `isDelegator`. `Grant`: `grantId`, `clientId`, `network`, `scopes`, `walletIds`, `accountIds`, `createdAt`, `expiresAt`, `status` (`"active"`, `"revoked"`, `"expired"`), `constraints` (`{ maxAmountSatsPerRequest, validUntil }` or `null`). `DelegatedPrincipal`: `clientId`, `origin`, `isPrivate`.
+
+`BackendEvent`: `{ type: "wallet.locked" | "wallet.unlocked" | "wallet.syncChanged", walletId }`, `{ type: "account.balanceChanged", accountId }`, `{ type: "account.transactionChanged", accountId, txid, status }`.
+
+## 2. Prompts
+
+`PromptHandler = (prompt: Prompt) => void | Promise<void>`, called on the main thread, one prompt at a time, in order.
+
+| Class | `request()` | Answer |
+|---|---|---|
+| `PairingPrompt` | `{ claimedName, claimedDescription, pairingCode, peer }` | `approve()`, `reject()` |
+| `RemotePairingPrompt` | `{ claimedName, relays, sas, clientKey }`; `isDelegator()` | `approve()`, `reject()` |
+| `PermissionPrompt` | `{ requester, scopes, network, walletIds, accountIds, expiresAt, constraints }` | `grant(GrantChoice)`, `reject()` |
+| `PsbtSignPrompt` | `{ requester, accountId, network, inputsToSign, inputCount, outputs, feeSats, feeRateSatPerKvb, psbt }` | `approve()`, `reject()` |
+| `MessageSignPrompt` | `{ requester, accountId, network, address, message, format }` | `approve()`, `reject()` |
+
+- Every prompt: `isWithdrawn()`; `String(prompt)` is the Rust `Display` text.
+- A second answer throws `Error("the prompt was already answered")`; an answer to a withdrawn prompt has no effect. An invalid `GrantChoice` throws `TypeError` and leaves the prompt unanswered.
+- `Requester`: `{ clientId, claimedName, peer, remote, delegation }`, `delegation` being `{ origin, isPrivate, viaClientId, viaName }` or `null`. `GrantChoice`: `{ network, scopes, walletIds, accountIds, expiresAt, constraints }`. `OutputSummary`: `{ address, scriptPubKey (hex), amountSats, toThisAccount }`.
+
+## 3. Backend
+
+`WalletBackend`: the methods of section 8.3 of the Java SDK, each returning its value or a Promise of it; `wallet(walletId)` is optional and defaults to the wallet of `wallets()` with that identifier.
+
+| JavaScript | Java |
+|---|---|
+| `string[]`, `T[]` | `List<…>`, `Set<OutPoint>` |
+| `T \| null` | `Optional<T>`, `OptionalLong`, nullable fields |
+| `number` | `int`, `long`, `Integer`, `Long` (safe integers) |
+| `Date` | `Instant` |
+| `Uint8Array` | `byte[]` |
+| `"software" \| "hardware" \| "multisig" \| "watch_only" \| "other"` and the other string literal types | the enums, with their wire names (`"bip322-simple"`, `"p2wpkh"`, …) |
+
+`PwcError(code, message, details = null, retryable = null)`: `details` is a JSON value; `code` is one of the 36 codes of Core §10.
+
+`MemoryBackend.demo()`: `addWallet`, `addAccount`, `setWalletState`, `receive`, `receiveCoinbase`, `receiveConflicting`, `replace`, `dropPending`, `mine`, `reorg`, `setOffline`, `setFeeEstimate(network, satPerKvb | null)`, `spendByUser`, `tip`, plus `WalletBackend`, all synchronous; `close()`. Invalid arguments throw `TypeError`; an unknown identifier given to a simulation control throws `Error` and leaves the in-memory backend unusable.
+
+## 4. Errors
+
+| Class | Fields | Thrown by |
+|---|---|---|
+| `PwcError` | `code`, `message`, `details`, `retryable` | `MemoryBackend` methods; thrown by a JavaScript backend to fail a request |
+| `EndpointError` | `kind` (`UNSAFE_DIRECTORY`, `PATH_TOO_LONG`, `ALREADY_RUNNING`, `NAME_TAKEN`, `IO`), `message`, `path` | `LocalServer.start`, `LoopbackRelay.start` |
+| `RemoteError` | `kind` (`INVALID_RELAY`, `INVALID_URI`, `REFUSED`, `EXPIRED`, `RELAY_UNAVAILABLE`, `DELEGATION_DISABLED`), `message` | `RemoteServer.start`, `pair` |
+| `StateError` | `kind` (`CORRUPT`, `UNSUPPORTED_VERSION`), `message` | `Provider.withState` |
+
+## 5. Demo program
+
+`pwc-provider-node-demo [--dir DIR] [--approve ask|auto] [--approve-delay-ms N] [--relay URL]... [--loopback-relay | --loopback-relay-port N] [--delegation]` (or `node dist/demo.js`), with the behavior of section 2.4 of the product specification, including pairing URIs on standard input. An unknown option prints the usage and exits with status 2; a failure to start exits with status 1.
